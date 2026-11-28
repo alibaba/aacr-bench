@@ -368,7 +368,7 @@ def main() -> int:
 
         run_id = os.environ.get("AB_RUN_ID", "docker")
         ocr_command = os.environ.get("AB_OCR_COMMAND", "ocr")
-        max_tools = os.environ.get("AB_MAX_TOOLS", "30")
+        max_tools = os.environ.get("AB_MAX_TOOLS", "50")
         timeout_minutes = os.environ.get("AB_TIMEOUT_MINUTES", "30")
 
         command = [

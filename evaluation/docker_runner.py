@@ -90,7 +90,7 @@ class DockerReviewConfig:
     limit: Optional[int] = None
     concurrency: int = 1
     timeout_minutes: int = 30
-    max_tools: int = 30
+    max_tools: int = 50
     ocr_command: str = "ocr"
     preview: bool = False
     cpus: float = 1.0

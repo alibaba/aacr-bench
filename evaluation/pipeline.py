@@ -70,7 +70,7 @@ def _review_one_instance(
     timeout_minutes: int,
     preview: bool,
     ocr_command: str = "ocr",
-    max_tools: int = 30,
+    max_tools: int = 50,
     codex_home: Optional[Path] = None,
     on_done: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
@@ -364,7 +364,7 @@ def run_review_stage(
     preview: bool,
     concurrency: int = 1,
     ocr_command: str = "ocr",
-    max_tools: int = 30,
+    max_tools: int = 50,
     base_summary: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """执行评审阶段：逐样本评审并落盘结果文件，返回每条状态摘要。
@@ -769,8 +769,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--max-tools",
         type=int,
-        default=30,
-        help="OCR 每个文件最大工具调用轮数（默认 30）；仅 ocr 评审器有效",
+        default=50,
+        help="OCR 每个文件最大工具调用轮数（默认 50，OCR 最低值为 50）；仅 ocr 评审器有效",
     )
     run_parser.add_argument(
         "--timeout-minutes",

@@ -141,7 +141,7 @@ If `CODEX_MODEL` is omitted, Codex uses its default model. Without `CODEX_HOME_B
 | `--repo-dir` | `repo/` | Program-managed repository cache for host review; unused in Docker mode |
 | `--results-dir` | Automatic | Write review results and metrics directly to the given directory instead of a named run directory |
 | `--ocr-command` | `ocr` | OCR command on PATH or absolute binary path; paths used in Docker mode must exist inside the image |
-| `--max-tools` | `30` | Per-file tool limit passed to OCR; accepted range is determined by OCR |
+| `--max-tools` | `50` | Per-file tool limit passed to OCR; OCR enforces a minimum of 50 |
 | `--preview` | Off | Check repositories and diffs without review-model calls; use with `--stage review`. Docker preview skips evaluation automatically |
 | `--use-deprecated-score` | Off | Legacy per-comment semantic and line scoring |
 | `--line-k` | `1` | Line tolerance for legacy scoring only |

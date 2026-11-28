@@ -141,7 +141,7 @@ evaluation/
 | `--repo-dir` | `repo/` | 宿主评审的仓库缓存目录，由程序管理；Docker 模式不使用该目录 |
 | `--results-dir` | 自动选择 | 评审结果和指标直接保存到指定目录，不按运行名称生成目录 |
 | `--ocr-command` | `ocr` | PATH 环境变量可找到的 OCR 命令名或二进制绝对路径；Docker 模式中的路径必须在镜像内可用 |
-| `--max-tools` | `30` | 传给 OCR 的每文件工具调用限制；取值范围由 OCR 决定 |
+| `--max-tools` | `50` | 传给 OCR 的每文件工具调用限制；OCR 最低值为 50 |
 | `--preview` | 关闭 | 检查仓库与差异，不调用评审模型；配合 `--stage review`。Docker 预览自动跳过评测 |
 | `--use-deprecated-score` | 关闭 | 使用旧逐条语义及行号评分 |
 | `--line-k` | `1` | 仅影响旧评分的行号容差 |
