@@ -36,6 +36,7 @@ CONTAINER_TIMEOUT_SECONDS = 7200
 CONTAINER_PREPARATION_SECONDS = 1800
 CONTAINER_CLEANUP_SECONDS = 60
 NETWORK_MODE = "bridge"
+HEARTBEAT_INTERVAL_SECONDS = 300
 
 
 def _default_container_user() -> Optional[str]:
@@ -842,6 +843,33 @@ def run_from_args(args: Any) -> int:
     return run_review_stage(instances, config.run_dir(benchmark, config_value.reviewer, config_value.run_id), config_value)
 
 
+def _start_heartbeat(
+    futures: Dict[Any, ReviewInstance], stop_event: threading.Event
+) -> None:
+    """Log a periodic Docker review progress line while containers run.
+
+    Long runs otherwise print nothing between two completions; one line every
+    five minutes keeps the run observable and distinguishes it from a hang.
+    The pending count covers every submitted instance that has not completed
+    yet (queued or in-flight).
+    """
+    total = len(futures)
+
+    def _beat() -> None:
+        started = time.monotonic()
+        while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
+            elapsed = int(time.monotonic() - started)
+            completed = sum(1 for future in futures if future.done())
+            pending = total - completed
+            log(
+                f"[docker] heartbeat: pending={pending} completed={completed} "
+                f"total={total} elapsed={elapsed}s"
+            )
+
+    thread = threading.Thread(target=_beat, name="aacr-docker-heartbeat", daemon=True)
+    thread.start()
+
+
 def _ensure_failure_result_file(
     run_dir: Path,
     config_value: DockerReviewConfig,
@@ -1009,6 +1037,7 @@ def run_review_stage(
     interrupted = False
     futures = {}
     completed = 0
+    heartbeat_stop = threading.Event()
     try:
         for instance in instances:
             future = executor.submit(
@@ -1020,6 +1049,7 @@ def run_review_stage(
                 metadata["image_id"],
             )
             futures[future] = instance
+        _start_heartbeat(futures, heartbeat_stop)
         for future in as_completed(futures):
             instance = futures[future]
             try:
@@ -1048,6 +1078,7 @@ def run_review_stage(
         interrupted = True
         config_value.cancel_event.set()
     finally:
+        heartbeat_stop.set()
         executor.shutdown(wait=True, cancel_futures=interrupted)
     if interrupted:
         results = []

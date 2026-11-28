@@ -134,10 +134,10 @@ If `CODEX_MODEL` is omitted, Codex uses its default model. Without `CODEX_HOME_B
 | `--docker` | Off | Run review generation in Docker containers and save results on the host; metric evaluation still runs on the host; invalid with `--stage eval` unless `--retry` is set |
 | `--retry` | Off | Retry failed samples from an existing `--run-id`; archive failed logs and keep successful results; evaluation runs only when all selected samples succeed |
 | `--run-id` | Generated for review | Run name; evaluation-only commands using default output directories need an existing run name |
-| `--limit` | All | First N JSONL samples; use a positive integer |
+| `--limit` | All | First N JSONL samples; must be a positive integer |
 | `--concurrency` | `1` | Concurrent repository groups on the host (serial within each repository), or PR containers with `--docker` |
 | `--timeout-minutes` | `30` | Review timeout per sample, in minutes |
-| `--eval-rounds` | `1` | Judge-evaluation rounds; use a positive integer |
+| `--eval-rounds` | `1` | Judge-evaluation rounds; must be a positive integer |
 | `--repo-dir` | `repo/` | Program-managed repository cache for host review; in Docker mode this directory and its sibling `snapshots/` are the host-side cache root, pre-warmed and shared with containers read-only |
 | `--results-dir` | Automatic | Write review results and metrics directly to the given directory instead of a named run directory |
 | `--ocr-command` | `ocr` | OCR command on PATH or absolute binary path; paths used in Docker mode must exist inside the image |
@@ -245,7 +245,7 @@ python -m pipeline run --stage eval --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id v2-review
 ```
 
-Use the same data file and order, reviewer, sample limit, and run name in both commands. Use a new name for a new review experiment; using the same name again can overwrite existing results. Use a name that begins and ends with a letter or digit, with periods, underscores, or hyphens inside, such as `v2-review`. For evaluation, use the directory name shown in the review log.
+Use the same data file and order, reviewer, sample limit, and run name in both commands. Use a new name for a new review experiment; using the same name again can overwrite existing results (the pipeline prints a warning when the run directory already exists). Use a name that begins and ends with a letter or digit, with periods, underscores, or hyphens inside, such as `v2-review`. For evaluation, use the directory name shown in the review log.
 
 ### Concurrency and Repeated Evaluation
 

@@ -734,6 +734,14 @@ def _path_arg(value: str) -> Path:
     return Path(value)
 
 
+def _positive_int(value: str) -> int:
+    """argparse type for integer options that must be positive."""
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def _add_docker_options(parser: argparse.ArgumentParser) -> None:
     """Add the small public Docker surface; internal/test flags stay hidden."""
     parser.add_argument("--cpus", type=float, default=1.0, help="CPU limit per container")
@@ -797,7 +805,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.add_argument(
         "--limit",
-        type=int,
+        type=_positive_int,
         default=None,
         help="只处理标准数据顺序的前 N 条样本",
     )
@@ -816,7 +824,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout-minutes",
         type=int,
         default=None,
-        help="单条样本评审超时（分钟）；缺省 ocr=10 / claude=20 / codex=20",
+        help="单条样本评审超时（分钟）；默认 30",
     )
     run_parser.add_argument(
         "--concurrency",
@@ -828,7 +836,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--line-k", type=int, default=1, help="评测行号匹配容差 k")
     run_parser.add_argument(
         "--eval-rounds",
-        type=int,
+        type=_positive_int,
         default=1,
         help="评测阶段执行轮数（默认 1）；多轮时各轮独立评测后取数值平均作为最终指标",
     )
@@ -895,6 +903,11 @@ def _resolve_run_dir(args: argparse.Namespace, benchmark_name: str) -> tuple:
         run_id = config.make_run_id(args.run_id)
         run_path = config.run_dir(benchmark_name, args.reviewer, run_id)
         log(f"Run directory: {run_path}")
+        if run_path.exists() and not getattr(args, "docker", False) and not getattr(args, "retry", False):
+            log(
+                "WARNING: run directory exists; selected results and summary "
+                "will be overwritten"
+            )
         return run_id, run_path
 
     # 仅 eval 阶段：必须显式指定 --run-id

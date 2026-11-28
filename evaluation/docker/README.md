@@ -94,6 +94,12 @@ During review, each completed sample prints a line with the local time, sample I
 [14:32:10] [docker] [37/151] owner__repo@abc123 ok findings=6 duration=412.8s
 ```
 
+While containers are running, a heartbeat line is printed every five minutes so long runs are not silent between completions (pending counts instances not yet completed, queued or in-flight):
+
+```text
+[14:37:10] [docker] heartbeat: pending=114 completed=37 total=151 elapsed=300s
+```
+
 To evaluate saved results without retrying, leave out `--docker`:
 
 ```bash

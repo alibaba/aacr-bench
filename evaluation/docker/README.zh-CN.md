@@ -94,6 +94,12 @@ python -m pipeline run --docker --stage review --reviewer ocr \
 [14:32:10] [docker] [37/151] owner__repo@abc123 ok findings=6 duration=412.8s
 ```
 
+容器运行期间，每五分钟输出一行心跳日志，避免两次完成之间长时间无输出（pending 为尚未完成的实例数，含排队与运行中）：
+
+```text
+[14:37:10] [docker] heartbeat: pending=114 completed=37 total=151 elapsed=300s
+```
+
 只评测已有结果、不重试时，不带 `--docker`：
 
 ```bash
