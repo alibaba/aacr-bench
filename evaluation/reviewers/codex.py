@@ -294,10 +294,15 @@ def run_codex_review(
         )
     except subprocess.TimeoutExpired as timeout_error:
         log(f"TIMEOUT: codex process exceeded {process_timeout}s — treating as failed")
+        # TimeoutExpired carries bytes stdout even with text=True; decode it
+        # like the Claude reviewer does so downstream regex checks keep working.
+        stdout_value = timeout_error.stdout or ""
+        if isinstance(stdout_value, bytes):
+            stdout_value = stdout_value.decode("utf-8", errors="replace")
         return subprocess.CompletedProcess(
             args=command,
             returncode=-1,
-            stdout=timeout_error.stdout or "",
+            stdout=stdout_value,
             stderr=f"Process timed out after {process_timeout} seconds",
         )
 
