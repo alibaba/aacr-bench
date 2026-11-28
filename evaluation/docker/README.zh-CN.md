@@ -125,7 +125,7 @@ results/<dataset>/<reviewer>/<run-id>/
 metrics/<dataset>/<reviewer>/<run-id>/
 ```
 
-结果目录中包含单 PR JSON、`summary_<reviewer>.json` 和 `docker_run.json`。日志、容器 ID 和运行信息保存在其中的 `docker-logs/` 子目录。使用 `--results-dir` 时，日志写入 `<results-dir>/docker-logs/`。
+结果目录中：单 PR JSON 文件在 `instances/` 子目录，`summary_<reviewer>.json` 与 `docker_run.json` 在根目录。日志、容器 ID 和运行信息保存在其中的 `docker-logs/` 子目录。旧版本创建的 run 目录单 PR 文件平铺；重试与评测会先查 `instances/`、再回退旧平铺位置。使用 `--results-dir` 时，日志写入 `<results-dir>/docker-logs/`。
 
 评审失败时仍可能已经生成部分意见。运行器会把容器内的 `failed-results/<sample>.json` 复制为正式结果文件，写入 `review_status: failed`（有错误时同时写 `review_error`），并保留这些意见参与评测。如果 Claude Code 或 Codex 只留下 MCP `.partial.json`，运行器会用该列表构造结果。无法安全解析的单条意见会被丢弃，避免中断评测。完全没有结果的失败样本写成空意见。`--retry` 会先把失败结果文件、partial 文件和 attempt 目录归档到 `retry-archive/<timestamp>/`，再重新运行。
 

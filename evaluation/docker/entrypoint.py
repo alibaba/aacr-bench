@@ -31,6 +31,10 @@ EVAL_DIR = Path(
 REPO_LINK = Path("/work/repo")
 DATASET_NAME = os.environ.get("AB_DATASET_NAME", "aacr_bench.jsonl")
 REVIEWER = os.environ.get("AB_REVIEWER", "ocr")
+# Per-instance artifacts subdirectory of the in-container results dir.
+# Kept as a file-local constant (like the MCP finding servers) to avoid
+# import coupling; keep in sync with config.INSTANCE_DIR_NAME.
+INSTANCE_DIR_NAME = "instances"
 sys.path.insert(0, str(EVAL_DIR))
 from docker_contract import read_json, validate_result, write_result, redact_payload
 
@@ -258,15 +262,15 @@ def capture_claude_diagnostics(manifest: dict, secret_values, preview: bool = Fa
     safe_id = instance_id.replace("/", "__")
     source = WORK_DIR / "results-runtime"
     candidates = (
-        (Path(safe_id + ".claude_stream.jsonl"), True),
-        (Path(safe_id + ".claude_stderr.log"), True),
-        (Path(".collector") / (safe_id + ".hook.jsonl"), True),
-        (Path(".collector") / (safe_id + ".hook.meta.json"), True),
-        (Path(".collector") / "collector_errors.jsonl", False),
+        (Path(INSTANCE_DIR_NAME) / (safe_id + ".claude_stream.jsonl"), Path("diagnostics") / (safe_id + ".claude_stream.jsonl"), True),
+        (Path(INSTANCE_DIR_NAME) / (safe_id + ".claude_stderr.log"), Path("diagnostics") / (safe_id + ".claude_stderr.log"), True),
+        (Path(".collector") / (safe_id + ".hook.jsonl"), Path("diagnostics") / Path(".collector") / (safe_id + ".hook.jsonl"), True),
+        (Path(".collector") / (safe_id + ".hook.meta.json"), Path("diagnostics") / Path(".collector") / (safe_id + ".hook.meta.json"), True),
+        (Path(".collector") / "collector_errors.jsonl", Path("diagnostics") / Path(".collector") / "collector_errors.jsonl", False),
     )
     hook_status = None
     try:
-        result = read_json(source / (safe_id + ".json"))
+        result = read_json(source / INSTANCE_DIR_NAME / (safe_id + ".json"))
         channel_status = result.get("channel_status")
         hook_status = channel_status.get("report_findings") if isinstance(channel_status, dict) else None
     except (OSError, ValueError):
@@ -276,8 +280,7 @@ def capture_claude_diagnostics(manifest: dict, secret_values, preview: bool = Fa
     try:
         source_fd = os.open(source, root_flags)
         output_fd = os.open(OUT_DIR, getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
-        for relative, required in candidates:
-            exported = Path("diagnostics") / relative
+        for relative, exported, required in candidates:
             try:
                 text = _read_diagnostic_text(source_fd, relative)
                 text = redact_diagnostic_text(text, secret_values)
@@ -357,7 +360,7 @@ def main() -> int:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         repo_dir = WORK_DIR / "repo-runtime"
         results_dir = WORK_DIR / "results-runtime"
-        for path in (repo_dir, results_dir, WORK_DIR / "snapshots" / "repos"):
+        for path in (repo_dir, results_dir, results_dir / INSTANCE_DIR_NAME, WORK_DIR / "snapshots" / "repos"):
             path.mkdir(parents=True, exist_ok=True)
 
         dataset_path = PR_DIR / DATASET_NAME
@@ -436,7 +439,7 @@ def main() -> int:
         out_results = OUT_DIR / "results"
         exported_directory(out_results)
         filename = instance["instance_id"].replace("/", "__") + ".json"
-        result_path = results_dir / filename
+        result_path = results_dir / INSTANCE_DIR_NAME / filename
         preview = os.environ.get("AB_PREVIEW", "0") == "1"
         if result_path.exists() or result_path.is_symlink():
             payload = read_json(result_path)
@@ -472,7 +475,7 @@ def main() -> int:
                 exported_directory(failed_dir)
                 safe_id = manifest.get("instance_id", "").replace("/", "__")
                 for suffix in (".json", ".partial.json"):
-                    source = runtime_results / (safe_id + suffix)
+                    source = runtime_results / INSTANCE_DIR_NAME / (safe_id + suffix)
                     if source.is_file() and not source.is_symlink():
                         try:
                             payload = read_json(source)

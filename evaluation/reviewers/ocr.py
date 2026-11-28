@@ -83,7 +83,7 @@ def save_result(
     started_at: str,
     duration_seconds: float,
 ) -> Path:
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     out_path = config.result_path(results_dir, instance.instance_id)
 
     review_output: Any = review_process.stdout

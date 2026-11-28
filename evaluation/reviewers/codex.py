@@ -576,7 +576,7 @@ def save_result(
     当 review 委派给 subagent 时 turn.completed.usage 为全 0，此时回退到
     CODEX_HOME 下 review subagent 的 session rollout 文件提取真实用量。
     """
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     out_path = config.result_path(results_dir, instance.instance_id)
     raw_stdout = review_process.stdout or ""
 
@@ -719,7 +719,7 @@ def review_instance(
         }
 
     # 清理上一次运行可能残留的 partial 文件
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     stale_partial = config.partial_path(results_dir, instance.instance_id).resolve()
     if stale_partial.exists():
         stale_partial.unlink()

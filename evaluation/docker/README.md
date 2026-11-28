@@ -125,7 +125,7 @@ results/<dataset>/<reviewer>/<run-id>/
 metrics/<dataset>/<reviewer>/<run-id>/
 ```
 
-The results directory contains per-PR JSON files, `summary_<reviewer>.json` and `docker_run.json`. Logs, container IDs and run metadata are in its `docker-logs/` subdirectory. When using `--results-dir`, logs are saved to `<results-dir>/docker-logs/`.
+The results directory contains per-PR JSON files under `instances/`, plus `summary_<reviewer>.json` and `docker_run.json` at the root. Logs, container IDs and run metadata are in its `docker-logs/` subdirectory. Run directories created by older versions keep per-PR files flat; retry and evaluation resolve each file from `instances/` or the legacy flat location. When using `--results-dir`, logs are saved to `<results-dir>/docker-logs/`.
 
 A failed review can still produce partial findings. The runner copies the container's `failed-results/<sample>.json` to the canonical result file, marks it with `review_status: failed` (and `review_error` when available), and keeps those findings for evaluation. If only the MCP `.partial.json` exists for Claude Code or Codex, the runner builds the result from that list. Malformed finding entries are dropped so they cannot break evaluation. Failed attempts that produced no result are written with empty findings. `--retry` archives failed result files, partial files and attempt directories under `retry-archive/<timestamp>/` before rerunning them.
 

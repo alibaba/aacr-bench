@@ -477,7 +477,7 @@ def _copy_results(out_dir: Path, run_dir: Path, instance: ReviewInstance,
     validate_result(payload, instance.to_dict(), reviewer, preview)
     if reviewer == "claude":
         _map_diagnostic_paths(payload, out_dir, instance)
-    write_result(run_dir, filename, redact_payload(payload, secret_values), overwrite=True)
+    write_result(config.instance_dir(run_dir), filename, redact_payload(payload, secret_values), overwrite=True)
     return 1
 
 
@@ -637,7 +637,7 @@ def _copy_failed_result(
     if error_message:
         payload["review_error"] = error_message
     try:
-        write_result(run_dir, filename, redact_payload(payload, secret_values), overwrite=True)
+        write_result(config.instance_dir(run_dir), filename, redact_payload(payload, secret_values), overwrite=True)
     except (OSError, ValueError) as error:
         return False, 0, str(error)
     return True, findings, None
@@ -854,6 +854,7 @@ def run_review_stage(
     metadata = preflight_metadata or preflight(config_value)
 
     run_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(run_dir).mkdir(parents=True, exist_ok=True)
     run_root = run_dir / "docker-logs"
     run_root.mkdir(parents=True, exist_ok=True)
 
@@ -935,7 +936,7 @@ def run_review_stage(
             failure["review"] = {"comments": []}
         else:
             failure["review_output"] = []
-        write_result(run_dir, instance.safe_id + ".json", failure, overwrite=True)
+        write_result(config.instance_dir(run_dir), instance.safe_id + ".json", failure, overwrite=True)
     previous = {
         entry["instance_id"]: entry
         for entry in (base_summary or [])

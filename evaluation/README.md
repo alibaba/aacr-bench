@@ -267,7 +267,7 @@ Each command uses the saved review results. Preserve the previous metrics file b
 
 | Location | Contents |
 | --- | --- |
-| `results/<dataset>/<reviewer>/<run-name>/` | Review results for each sample and `summary_<reviewer>.json` |
+| `results/<dataset>/<reviewer>/<run-name>/` | Per-sample review results under `instances/` plus `summary_<reviewer>.json` at the root; run directories from older versions keep per-sample files flat and remain readable |
 | `metrics/<dataset>/<reviewer>/<run-name>/` | Metric summary and matches for each sample |
 
 Check the sample count and statuses in the review summary before interpreting metrics; exit code 0 does not establish that all samples succeeded. Missing or unreadable files, malformed JSON, and non-object results count toward `missing_instances` and are excluded from denominators; empty comments in a parsed object are still evaluated. Saved failures or unstructured responses may also be treated as zero comments; inspect their status and result fields. Judge errors can produce empty matches, so check the logged mode and errors. Model usage and duration summaries cover the review stage only.

@@ -186,8 +186,8 @@ def load_target_comments(
     results_dir: Path, reviewer: str, instance_id: str
 ) -> Optional[List[Dict[str, Any]]]:
     """按 instance_id 精确定位结果文件并构建待评测评论；缺文件返回 None。"""
-    path = config.result_path(results_dir, instance_id)
-    if not path.is_file():
+    path = config.find_result_file(results_dir, instance_id)
+    if path is None:
         return None
     try:
         with path.open("r", encoding="utf-8") as handle:
@@ -219,8 +219,8 @@ def _extract_usage_from_result(
                  reasoning tokens 不累加到 total（与 Claude 不可比，仅存档）。
     OCR:         duration_seconds, review.summary.{input_tokens, output_tokens}
     """
-    path = config.result_path(results_dir, instance_id)
-    if not path.is_file():
+    path = config.find_result_file(results_dir, instance_id)
+    if path is None:
         return None
     try:
         with path.open("r", encoding="utf-8") as handle:

@@ -203,12 +203,11 @@ def _prepare_retry(
     retry_ids = set()
     for instance in instances:
         entry = by_id.get(instance.instance_id)
-        result_path = config.result_path(results_dir, instance.instance_id)
+        result_file = config.find_result_file(results_dir, instance.instance_id)
         succeeded = (
             entry is not None
             and entry.get("status") in ("ok", "preview")
-            and result_path.is_file()
-            and not result_path.is_symlink()
+            and result_file is not None
         )
         if succeeded:
             base_summary.append(entry)
@@ -250,27 +249,27 @@ def _prepare_retry(
     archived: List[Dict[str, str]] = []
     for instance in retry_instances:
         entry = by_id.get(instance.instance_id, {})
-        result_path = config.result_path(results_dir, instance.instance_id)
+        result_file = config.find_result_file(results_dir, instance.instance_id)
         archived_result_path = None
         archived_attempt_path = None
-        if result_path.exists() or result_path.is_symlink():
-            archived_result_path = archive_dir / "results" / result_path.name
-            status = _archive_copy_or_move(result_path, archived_result_path)
-            archived.append({"kind": "result", "path": result_path.name, "status": status})
+        if result_file is not None:
+            archived_result_path = archive_dir / "results" / result_file.name
+            status = _archive_copy_or_move(result_file, archived_result_path)
+            archived.append({"kind": "result", "path": result_file.name, "status": status})
             if status not in ("moved", "copied"):
                 raise RetryError(
-                    f"cannot archive failed result {result_path.name}: {status}"
+                    f"cannot archive failed result {result_file.name}: {status}"
                 )
-        partial_path = config.partial_path(results_dir, instance.instance_id)
-        if partial_path.exists() or partial_path.is_symlink():
+        partial_file = config.find_partial_file(results_dir, instance.instance_id)
+        if partial_file is not None:
             status = _archive_copy_or_move(
-                partial_path,
-                archive_dir / "results" / partial_path.name,
+                partial_file,
+                archive_dir / "results" / partial_file.name,
             )
-            archived.append({"kind": "partial", "path": partial_path.name, "status": status})
+            archived.append({"kind": "partial", "path": partial_file.name, "status": status})
             if status not in ("moved", "copied"):
                 raise RetryError(
-                    f"cannot archive failed partial {partial_path.name}: {status}"
+                    f"cannot archive failed partial {partial_file.name}: {status}"
                 )
         attempt_value = entry.get("attempt_dir")
         if isinstance(attempt_value, str) and attempt_value:
@@ -343,8 +342,8 @@ def _remaining_failures(
         instance_id = entry["instance_id"]
         if instance_ids is not None and instance_id not in instance_ids:
             continue
-        result_path = config.result_path(results_dir, instance_id)
-        if entry.get("status") not in ("ok", "preview") or not result_path.is_file() or result_path.is_symlink():
+        result_file = config.find_result_file(results_dir, instance_id)
+        if entry.get("status") not in ("ok", "preview") or result_file is None:
             failures.append(entry)
     if instance_ids is not None:
         failures.extend(
