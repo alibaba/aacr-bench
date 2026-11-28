@@ -18,6 +18,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 PR_DIR = Path(os.environ.get("AB_PR_DIR", "/work/pr"))
 OUT_DIR = Path(os.environ.get("AB_OUT", "/work/out"))
@@ -35,8 +36,10 @@ REVIEWER = os.environ.get("AB_REVIEWER", "ocr")
 # Kept as a file-local constant (like the MCP finding servers) to avoid
 # import coupling; keep in sync with config.INSTANCE_DIR_NAME.
 INSTANCE_DIR_NAME = "instances"
+REPO_CACHE_DIR = Path("/work/repo-cache")
 sys.path.insert(0, str(EVAL_DIR))
 from docker_contract import read_json, validate_result, write_result, redact_payload
+from repo_utils import ARCHIVE_SUFFIX, SHA256SUMS_NAME, local_repo_path, parse_sha256sums_text
 
 
 def utc_now() -> str:
@@ -133,6 +136,73 @@ def materialization_source(output: str) -> str:
     if "repository source: github" in text:
         return "github"
     return "unknown"
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def stage_repo_cache(instance: dict) -> Optional[str]:
+    """Copy host-cached repository bytes into this container's writable areas.
+
+    Prefers a cached worktree; otherwise copies the snapshot tar archive and
+    its SHA256SUMS entry so the in-container RepoPreparer validates, extracts
+    and git-checks them. Worktree copies go through a staging directory and
+    an atomic rename, so an interrupted copy never leaves a half-built target
+    behind. Any miss, checksum mismatch or copy error leaves the targets
+    untouched (partial staging bytes stay under a scratch directory the
+    preparation chain never reads) and the in-container chain downloads on
+    its own.
+    """
+    if os.environ.get("AB_REPO_CACHE") != "1":
+        return None
+    repo = instance.get("repo")
+    if not isinstance(repo, str) or repo.count("/") != 1:
+        return "miss"
+    try:
+        cached_repo = REPO_CACHE_DIR / "repo" / repo.replace("/", "__")
+        if (cached_repo / ".git" / "HEAD").is_file():
+            destination = local_repo_path(WORK_DIR / "repo-runtime", repo)
+            if destination.exists():
+                return "miss"
+            staging_root = WORK_DIR / "repo-runtime" / ".staging"
+            staging_root.mkdir(parents=True, exist_ok=True)
+            staging = staging_root / f"{repo.replace('/', '__')}-{os.getpid()}"
+            if staging.exists():
+                return "miss"
+            shutil.copytree(cached_repo, staging, symlinks=True)
+            os.rename(staging, destination)
+            return "worktree"
+        archive_name = repo.replace("/", "__") + ARCHIVE_SUFFIX
+        cached_tar = REPO_CACHE_DIR / "snapshots" / "repos" / archive_name
+        cached_sums = REPO_CACHE_DIR / "snapshots" / "repos" / SHA256SUMS_NAME
+        if cached_tar.is_file() and cached_sums.is_file():
+            expected = parse_sha256sums_text(
+                cached_sums.read_text(encoding="utf-8")
+            ).get(archive_name)
+            if not expected or _file_sha256(cached_tar) != expected:
+                print(
+                    f"[repo-cache] checksum mismatch for {archive_name}; "
+                    "falling back to in-container download",
+                    flush=True,
+                )
+                return "miss"
+            target_dir = WORK_DIR / "snapshots" / "repos"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(cached_tar, target_dir / archive_name)
+            shutil.copyfile(cached_sums, target_dir / SHA256SUMS_NAME)
+            return "archive"
+        return "miss"
+    except (OSError, ValueError) as error:
+        print(
+            f"[repo-cache] unusable ({error}); falling back to in-container download",
+            flush=True,
+        )
+        return "miss"
 
 
 MAX_DIAGNOSTIC_BYTES = 256 * 1024 * 1024
@@ -362,6 +432,9 @@ def main() -> int:
         results_dir = WORK_DIR / "results-runtime"
         for path in (repo_dir, results_dir, results_dir / INSTANCE_DIR_NAME, WORK_DIR / "snapshots" / "repos"):
             path.mkdir(parents=True, exist_ok=True)
+
+        staged_repo_cache = stage_repo_cache(instance)
+        manifest["repo_cache"] = staged_repo_cache
 
         dataset_path = PR_DIR / DATASET_NAME
         if not dataset_path.is_file():

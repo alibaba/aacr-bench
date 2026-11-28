@@ -51,6 +51,8 @@ Containers receive the active reviewer's model settings and credentials, plus op
 
 Each container prepares its own repository, trying a Hugging Face snapshot first and falling back to GitHub. It needs network access to those sources and the review model endpoint. A host repository cache or archive is not required.
 
+Before the containers start, the host pre-warms a repository cache once (via `--repo-dir` and its sibling `snapshots/` directory): the snapshot tar archive plus `SHA256SUMS` for every repository the run needs, or a prepared worktree for repositories the snapshot does not cover. Both directories are bind-mounted read-only into every container at `/work/repo-cache`; the container copies the tar and its checksum into its own writable area, verifies the sha256, and lets the normal repository preparation chain validate, extract and git-check it. A prepared worktree is copied through a staging directory and renamed into place, so an interrupted copy never leaves a half-built target. Any miss, checksum mismatch or copy error degrades to in-container downloading through the normal extraction/checkout failure path, so a broken, missing or partially copied cache does not fail the instance. Pass `--no-docker-repo-cache` to disable the cache (the container command and env then stay exactly as before this feature). The cache root belongs to one run at a time: do not share it with a concurrently running host review or a second Docker run. The run manifest records the pre-warm result per repository, and each per-instance summary entry carries `repo_cache` (`worktree`/`archive`/`miss`/`null` when disabled) plus `materialization_source` (`local`/`archive`/`hf`/`github`).
+
 ## Run
 
 Preview repository preparation without calling a model:

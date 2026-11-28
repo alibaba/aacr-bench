@@ -50,7 +50,7 @@ COPY docker/entrypoint.py /opt/aacr/bin/
 RUN chmod +x /opt/aacr/bin/entrypoint.py
 
 RUN useradd --create-home --uid 1000 aacr \
- && mkdir -p /work/pr /work/out /work/snapshots/repos /work/repo-runtime /work/results-runtime /work/home-runtime /work/codex-runtime \
+ && mkdir -p /work/pr /work/out /work/snapshots/repos /work/repo-runtime /work/results-runtime /work/home-runtime /work/codex-runtime /work/repo-cache/repo /work/repo-cache/snapshots \
  && chmod -R 0777 /work \
  && chown -R aacr:aacr /opt/aacr
 

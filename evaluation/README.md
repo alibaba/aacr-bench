@@ -138,7 +138,7 @@ If `CODEX_MODEL` is omitted, Codex uses its default model. Without `CODEX_HOME_B
 | `--concurrency` | `1` | Concurrent repository groups on the host (serial within each repository), or PR containers with `--docker` |
 | `--timeout-minutes` | `30` | Review timeout per sample, in minutes |
 | `--eval-rounds` | `1` | Judge-evaluation rounds; use a positive integer |
-| `--repo-dir` | `repo/` | Program-managed repository cache for host review; unused in Docker mode |
+| `--repo-dir` | `repo/` | Program-managed repository cache for host review; in Docker mode this directory and its sibling `snapshots/` are the host-side cache root, pre-warmed and shared with containers read-only |
 | `--results-dir` | Automatic | Write review results and metrics directly to the given directory instead of a named run directory |
 | `--ocr-command` | `ocr` | OCR command on PATH or absolute binary path; paths used in Docker mode must exist inside the image |
 | `--max-tools` | `50` | Per-file tool limit passed to OCR; OCR enforces a minimum of 50 |
@@ -290,4 +290,4 @@ Check the logged judge mode and the `JUDGE_API_KEY`, `JUDGE_MODEL`, and service 
 
 ### Where are repositories cloned? Will they be cloned again?
 
-The default cache is `repo/<owner__repo>/`, configurable with `--repo-dir`. Usable caches are reused. An unusable cache or missing required commit can cause another snapshot download or clone. Docker review prepares the repository in each container and does not require a host cache.
+The default cache is `repo/<owner__repo>/`, configurable with `--repo-dir`. Usable caches are reused. An unusable cache or missing required commit can cause another snapshot download or clone. Docker review pre-warms the same host cache once before containers start (snapshot tar plus SHA256SUMS, or a prepared worktree for repositories the snapshot does not cover) and shares it with containers read-only; each container still verifies, extracts and git-checks the cached bytes and falls back to its own download when a check fails. Pass `--no-docker-repo-cache` to keep every container downloading on its own. The cache root belongs to one run at a time: do not share it with a concurrently running host review or a second Docker run.

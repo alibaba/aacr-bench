@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import config
-from repo_utils import log
+from repo_utils import RepoPreparer, log
 from schema import ReviewInstance, load_instances
 from reviewer_versions import VERSION_KEYS, REVIEWER_VERSION_KEYS, resolve_versions
 from docker_contract import read_json, read_json_value, validate_identity, validate_result, write_result, redact_payload
@@ -93,6 +93,10 @@ class DockerReviewConfig:
     max_tools: int = 50
     ocr_command: str = "ocr"
     preview: bool = False
+    # Host-side repository cache root, shared read-only with containers.
+    # None disables the cache and keeps the container command and env
+    # unchanged.
+    repo_cache_root: Optional[Path] = None
     cpus: float = 1.0
     memory: str = "2g"
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -113,6 +117,13 @@ class DockerReviewConfig:
             preview=bool(args.preview),
             cpus=float(getattr(args, "cpus", 1.0)),
             memory=str(getattr(args, "memory", "2g")),
+            repo_cache_root=(
+                None
+                if getattr(args, "no_docker_repo_cache", False)
+                else Path(
+                    getattr(args, "repo_dir", config.DEFAULT_REPO_DIR)
+                ).expanduser().resolve()
+            ),
             versions=resolve_versions(config.ENV_FILE),
         )
 
@@ -358,6 +369,11 @@ def _add_common_env(
         "CODEX_SANDBOX_MODE": "danger-full-access",
         "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "900000",
     }
+    # Only forward the cache flag when the cache is on: a disabled run keeps
+    # the container command and env byte-identical to the pre-cache behavior,
+    # and the entrypoint treats a missing variable as disabled.
+    if config_value.repo_cache_root is not None:
+        values["AB_REPO_CACHE"] = "1"
     for key, value in values.items():
         child_env[key] = value
         if key not in names:
@@ -412,6 +428,12 @@ def build_run_command(
     ]
     command += ["--tmpfs", "/work/snapshots:rw,exec,size=8g,mode=1777"]
     command += ["-v", f"{pr_dir}:/work/pr:ro", "-v", f"{out_dir}:/work/out"]
+    if config_value.repo_cache_root is not None:
+        snapshots_dir = config.default_snapshot_archive_dir(config_value.repo_cache_root)
+        command += [
+            "-v", f"{config_value.repo_cache_root}:/work/repo-cache/repo:ro",
+            "-v", f"{snapshots_dir}:/work/repo-cache/snapshots:ro",
+        ]
     for name in env_names:
         command += ["-e", name]
     command.append(image_id)
@@ -786,6 +808,8 @@ def _run_one(
         "duration_seconds": _elapsed(started), "result_files": copied,
         "findings": findings, "partial_result": partial_result, "partial_error": partial_error,
         "manifest": manifest, "error": None if status == "ok" else error_message,
+        "repo_cache": (manifest or {}).get("repo_cache"),
+        "materialization_source": (manifest or {}).get("materialization_source"),
         "attempt_dir": str(instance_root),
     }
 
@@ -816,6 +840,85 @@ def run_from_args(args: Any) -> int:
     benchmark = config.benchmark_name_from_dataset(config_value.dataset)
     config_value.run_id = config.make_run_id(config_value.run_id)
     return run_review_stage(instances, config.run_dir(benchmark, config_value.reviewer, config_value.run_id), config_value)
+
+
+def _prewarm_repo_cache(
+    config_value: DockerReviewConfig,
+    instances: Sequence[ReviewInstance],
+) -> Dict[str, Any]:
+    """Prepare the host-side repository cache once for a Docker review run.
+
+    Containers consume the cache through read-only bind mounts: snapshot
+    tar archives plus SHA256SUMS, or a prepared worktree for repositories
+    the snapshot does not cover. Every failure here is non-fatal; affected
+    containers fall back to downloading on their own.
+    """
+    root = config_value.repo_cache_root
+    if root is None:
+        return {"disabled": True}
+    snapshots = config.default_snapshot_archive_dir(root)
+    section: Dict[str, Any] = {
+        "root": str(root),
+        "snapshots": str(snapshots),
+        "entries": {},
+    }
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        snapshots.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        log(
+            "WARNING: docker repo cache root is unusable "
+            f"({error}); containers will download their own snapshots"
+        )
+        config_value.repo_cache_root = None
+        return {"disabled": True, "error": str(error)}
+    try:
+        preparer = RepoPreparer(
+            repo_dir=root,
+            archive_dir=snapshots,
+            dataset_path=config_value.dataset,
+        )
+    except Exception as error:  # broad: env parsing may raise ValueError
+        log(
+            "WARNING: docker repo cache cannot initialize "
+            f"({error}); containers will download their own snapshots"
+        )
+        config_value.repo_cache_root = None
+        return {"disabled": True, "error": str(error)}
+    unique_repos: List[str] = []
+    seen: set[str] = set()
+    for instance in instances:
+        if instance.repo not in seen:
+            seen.add(instance.repo)
+            unique_repos.append(instance.repo)
+    for repo in unique_repos:
+        # Broad catch on purpose: the pre-warm contract is non-fatal, and the
+        # underlying helpers may raise RepoError, OSError, ValueError or
+        # subprocess.TimeoutExpired. KeyboardInterrupt is a BaseException and
+        # still propagates.
+        try:
+            archive = preparer.ensure_archive(repo)
+            if archive is not None:
+                section["entries"][repo] = "archive"
+                log(f"Repo cache ready (archive): {repo}")
+                continue
+            repo_instances = [item for item in instances if item.repo == repo]
+            for instance in repo_instances:
+                preparer.prepare(
+                    repo=repo,
+                    clone_url=instance.resolved_clone_url,
+                    base=instance.base_commit,
+                    target=instance.head_commit,
+                )
+            section["entries"][repo] = "worktree"
+            log(f"Repo cache ready (worktree): {repo}")
+        except Exception as error:
+            section["entries"][repo] = f"unavailable: {error}"
+            log(
+                f"WARNING: repo cache unavailable for {repo} ({error}); "
+                "its containers will download"
+            )
+    return section
 
 
 def run_review_stage(
@@ -852,6 +955,8 @@ def run_review_stage(
         raise DockerError("instance IDs collide after filename normalization")
 
     metadata = preflight_metadata or preflight(config_value)
+
+    repo_cache = _prewarm_repo_cache(config_value, instances)
 
     run_dir.mkdir(parents=True, exist_ok=True)
     config.instance_dir(run_dir).mkdir(parents=True, exist_ok=True)
@@ -973,6 +1078,7 @@ def run_review_stage(
         "base_instances": len(combined) - len(results),
         "limit": config_value.limit,
         "interrupted": interrupted,
+        "repo_cache": repo_cache,
         "counts": {
             status: sum(1 for item in combined if item.get("status", "failed") == status)
             for status in sorted({item.get("status", "failed") for item in combined})

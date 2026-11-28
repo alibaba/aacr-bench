@@ -707,6 +707,11 @@ def _add_docker_options(parser: argparse.ArgumentParser) -> None:
         default=os.environ.get("AACR_DOCKER_IMAGE", "aacr-review:latest"),
         help="Review container image (default $AACR_DOCKER_IMAGE or aacr-review:latest)",
     )
+    parser.add_argument(
+        "--no-docker-repo-cache",
+        action="store_true",
+        help="Disable the host-side repository cache; every container downloads its own snapshot",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -739,7 +744,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--repo-dir",
         type=_path_arg,
         default=config.DEFAULT_REPO_DIR,
-        help="仓库 clone 目录",
+        help="宿主评审的仓库缓存目录，由程序管理；Docker 模式下该目录（及其兄弟 snapshots/ 目录）作为宿主缓存根，容器启动前预热一次并以只读方式挂载进容器",
     )
     run_parser.add_argument(
         "--results-dir",

@@ -51,6 +51,8 @@ python docker/build_image.py --image aacr-review:latest \
 
 每个容器自行准备仓库，先尝试下载 Hugging Face 快照，不可用时再从 GitHub 获取。容器需要能访问这些来源和评审模型端点，宿主无需准备仓库缓存或归档。
 
+容器启动前，宿主会先把仓库缓存预热一次（`--repo-dir` 及其兄弟 `snapshots/` 目录）：为本 run 需要的每个仓库准备快照 tar 包与 `SHA256SUMS`，快照未覆盖的仓库则准备宿主工作区。两个目录以只读方式挂载进每个容器的 `/work/repo-cache`；容器把 tar 包与校验和复制进自己的可写区、校验 sha256，再由既有的仓库准备链路校验、解压并做 git 检查；已准备的工作区经 staging 目录复制后原子改名到位，中断的复制不会留下半成品目标。任何缺失、校验不匹配或复制错误都会经由既有的抽取/检出失败路径回退到容器内自行下载，缓存损坏、缺失或复制到一半都不会使样本失败。传入 `--no-docker-repo-cache` 可禁用缓存（此时容器命令与环境与本特性引入之前完全一致）。缓存根同一时刻只归一个 run 使用：不要与并发运行的宿主评审或第二个 Docker run 共用。run manifest 记录每个仓库的预热结果；每样本 summary 条目带 `repo_cache`（`worktree`/`archive`/`miss`，禁用时为 `null`）与 `materialization_source`（`local`/`archive`/`hf`/`github`）。
+
 ## 运行
 
 预览仓库准备，不调用模型：
