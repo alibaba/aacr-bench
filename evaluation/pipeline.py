@@ -365,6 +365,7 @@ def run_review_stage(
     ocr_command: str = "ocr",
     max_tools: int = 50,
     base_summary: Optional[List[Dict[str, Any]]] = None,
+    instance_eval_hook: Optional[Callable[[str], None]] = None,
 ) -> List[Dict[str, Any]]:
     """执行评审阶段：逐样本评审并落盘结果文件，返回每条状态摘要。
 
@@ -414,11 +415,12 @@ def run_review_stage(
     progress_lock = threading.Lock()
 
     def on_instance_done(instance_id: str) -> None:
-        if progress_bar is None:
-            return
-        with progress_lock:
-            progress_bar.set_postfix_str(instance_id, refresh=False)
-            progress_bar.update(1)
+        if progress_bar is not None:
+            with progress_lock:
+                progress_bar.set_postfix_str(instance_id, refresh=False)
+                progress_bar.update(1)
+        if instance_eval_hook is not None:
+            instance_eval_hook(instance_id)
 
     def review_group(group: List[ReviewInstance]) -> List[Dict[str, Any]]:
         """串行评审同一 repo 的所有样本。"""
@@ -519,37 +521,43 @@ def run_eval_stage(
         log(f"评测轮数: {eval_rounds}（各轮独立评测后取平均）")
 
     all_results: List[Dict[str, Any]] = []
-    for round_index in range(eval_rounds):
-        if eval_rounds > 1:
-            log(f"--- 评测第 {round_index + 1}/{eval_rounds} 轮 ---")
-        round_label = f"_round_{round_index + 1}" if eval_rounds > 1 else ""
-        result_data = asyncio.run(
-            evaluate.evaluate(
-                instances=instances,
-                results_dir=results_dir,
-                reviewer=reviewer,
-                output_dir=metrics_dir,
-                line_k=line_k,
-                limit=limit_for_eval,
-                round_label=round_label,
-                use_deprecated_score=use_deprecated_score,
+    try:
+        for round_index in range(eval_rounds):
+            if eval_rounds > 1:
+                log(f"--- 评测第 {round_index + 1}/{eval_rounds} 轮 ---")
+            round_label = f"_round_{round_index + 1}" if eval_rounds > 1 else ""
+            result_data = asyncio.run(
+                evaluate.evaluate(
+                    instances=instances,
+                    results_dir=results_dir,
+                    reviewer=reviewer,
+                    output_dir=metrics_dir,
+                    line_k=line_k,
+                    limit=limit_for_eval,
+                    round_label=round_label,
+                    use_deprecated_score=use_deprecated_score,
+                    round_index=round_index + 1,
+                )
             )
-        )
-        all_results.append(result_data)
+            all_results.append(result_data)
 
-    if eval_rounds == 1:
-        evaluate.print_summary(reviewer, all_results[0])
-        return all_results[0]
+        if eval_rounds == 1:
+            evaluate.print_summary(reviewer, all_results[0])
+            return all_results[0]
 
-    # 多轮：计算平均 summary 并落盘
-    average_summary = _average_summaries([r.get("summary", {}) for r in all_results])
-    average_data = {"summary": average_summary, "eval_rounds": eval_rounds}
-    avg_path = Path(metrics_dir) / f"metrics_{reviewer}_average.json"
-    with avg_path.open("w", encoding="utf-8") as handle:
-        json.dump(average_data, handle, ensure_ascii=False, indent=2)
-    log(f"多轮平均指标已保存到: {avg_path}")
-    _print_average_summary(reviewer, average_summary, eval_rounds, use_deprecated_score)
-    return average_data
+        # 多轮：计算平均 summary 并落盘
+        average_summary = _average_summaries([r.get("summary", {}) for r in all_results])
+        average_data = {"summary": average_summary, "eval_rounds": eval_rounds}
+        avg_path = Path(metrics_dir) / f"metrics_{reviewer}_average.json"
+        with avg_path.open("w", encoding="utf-8") as handle:
+            json.dump(average_data, handle, ensure_ascii=False, indent=2)
+        log(f"多轮平均指标已保存到: {avg_path}")
+        _print_average_summary(reviewer, average_summary, eval_rounds, use_deprecated_score)
+        return average_data
+    finally:
+        # Shut the persistent judge loop down after evaluation (idempotent,
+        # best-effort).
+        evaluate.shutdown_judge_loop()
 
 
 def _average_summaries(summaries: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -601,6 +609,20 @@ def run_pipeline(args) -> int:
         log("No instances to process.")
         return 0
 
+    # Streaming evaluation: for --stage all without --preview, start matching
+    # each sample as soon as its review finishes and persist its shard.
+    streamer = None
+    if args.stage == "all" and not args.preview:
+        streamer = evaluate.StreamingEvaluator(
+            instances=instances,
+            results_dir=args.results_dir,
+            reviewer=args.reviewer,
+            metrics_dir=args.metrics_dir,
+            line_k=args.line_k,
+            limit=None,
+            use_deprecated_score=args.use_deprecated_score,
+        )
+
     if args.stage in ("all", "review") or retry:
         review_instances = instances
         base_summary = None
@@ -634,6 +656,8 @@ def run_pipeline(args) -> int:
                 )
                 if docker_metadata is not None:
                     docker_kwargs["preflight_metadata"] = docker_metadata
+                if streamer is not None:
+                    docker_kwargs["on_instance_reviewed"] = streamer.on_instance_reviewed
                 review_code = docker_runner.run_review_stage(
                     review_instances,
                     args.results_dir,
@@ -642,6 +666,8 @@ def run_pipeline(args) -> int:
                 )
                 if review_code != 0:
                     log("Docker review did not complete; automatic evaluation skipped.")
+                    if streamer is not None:
+                        streamer.cancel()
                     return review_code
             else:
                 os.environ.setdefault("GIT_LFS_SKIP_SMUDGE", "1")
@@ -655,6 +681,9 @@ def run_pipeline(args) -> int:
                         preview=args.preview, concurrency=args.concurrency,
                         ocr_command=args.ocr_command, max_tools=args.max_tools,
                         base_summary=base_summary,
+                        instance_eval_hook=(
+                            streamer.on_instance_reviewed if streamer is not None else None
+                        ),
                     )
                 finally:
                     clear_active_repo_preparer()
@@ -667,6 +696,8 @@ def run_pipeline(args) -> int:
             )
             if failures is None:
                 log(f"ERROR: cannot read summary_{args.reviewer}.json after retry.")
+                if streamer is not None:
+                    streamer.cancel()
                 return 1
             if failures:
                 log(
@@ -675,10 +706,15 @@ def run_pipeline(args) -> int:
                 )
                 for entry in failures[:10]:
                     log(f"  failed: {entry.get('instance_id')} ({entry.get('status')})")
+                if streamer is not None:
+                    streamer.cancel()
                 return 1
             log("Retry complete: all selected samples succeeded.")
             if args.stage == "review":
                 return 0
+
+    if streamer is not None:
+        streamer.wait()
 
     preview = args.preview
     if args.stage in ("all", "eval") and not (use_docker and preview):

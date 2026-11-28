@@ -51,7 +51,7 @@ This directory contains the data converter and code review evaluation program. T
 
 Before review, the program uses a local repository or cached archive when available; otherwise it downloads a Hugging Face repository snapshot, then clones the repository from GitHub if the snapshot is unavailable. The cache directory must not point to a repository used for development or a shared read-only directory.
 
-`--docker` changes only the review stage; evaluation always runs on the host. `--stage review` stops after review, `--stage eval` evaluates existing results on the host and cannot be combined with `--docker` unless `--retry` is set, and the default `--stage all` waits for all selected review tasks to finish before evaluating the selected samples on the host. Docker failed reviews keep structured partial findings, including MCP partial-only results. With `--retry`, failed samples are archived and rerun, and evaluation starts only when all selected samples succeed; remaining failures exit non-zero without evaluation. Cancellation or a fatal runner error stops the pipeline.
+`--docker` changes only the review stage; evaluation always runs on the host. `--stage review` stops after review, `--stage eval` evaluates existing results on the host and cannot be combined with `--docker` unless `--retry` is set, and the default `--stage all` starts matching each sample as soon as its review finishes (persisted under the metrics directory's `eval_instances/`), then aggregates the final metrics on the host once every selected review task is done; results are identical to a full batch evaluation. Docker failed reviews keep structured partial findings, including MCP partial-only results. With `--retry`, failed samples are archived and rerun, and evaluation starts only when all selected samples succeed; remaining failures exit non-zero without evaluation. Cancellation or a fatal runner error stops the pipeline.
 
 Default scoring matches generated comments against references in the same file and computes Precision, Recall, and Balanced Score. A generated comment counts toward the precision numerator only if it matches at least one previously unmatched reference. See [metric definitions](../docs/metrics.md) and the [project README](../README.md) for dataset background.
 
@@ -259,7 +259,7 @@ python -m pipeline run --stage eval --reviewer ocr \
   --limit 2 --run-id v2-review --eval-rounds 1
 ```
 
-Each command uses the saved review results. Preserve the previous metrics file before comparing evaluations.
+Each command uses the saved review results. Re-running evaluation reuses the persisted judge shards when the judge configuration and result files are unchanged (with `--eval-rounds > 1`, each cached round is replayed instead of being re-sampled); delete the run's `metrics/.../eval_instances/` directory to force fresh judge sampling. Preserve the previous metrics file before comparing evaluations.
 
 ### Inspect Results
 
@@ -268,7 +268,7 @@ Each command uses the saved review results. Preserve the previous metrics file b
 | Location | Contents |
 | --- | --- |
 | `results/<dataset>/<reviewer>/<run-name>/` | Per-sample review results under `instances/` plus `summary_<reviewer>.json` at the root; run directories from older versions keep per-sample files flat and remain readable |
-| `metrics/<dataset>/<reviewer>/<run-name>/` | Metric summary and matches for each sample |
+| `metrics/<dataset>/<reviewer>/<run-name>/` | Metric summary, per-sample matches, and per-sample evaluation shards under `eval_instances/` (judge result cache keyed by round, judge configuration and result-file content; delete `eval_instances/` to force fresh judge sampling) |
 
 Check the sample count and statuses in the review summary before interpreting metrics; exit code 0 does not establish that all samples succeeded. Missing or unreadable files, malformed JSON, and non-object results count toward `missing_instances` and are excluded from denominators; empty comments in a parsed object are still evaluated. Saved failures or unstructured responses may also be treated as zero comments; inspect their status and result fields. Judge errors can produce empty matches, so check the logged mode and errors. Model usage and duration summaries cover the review stage only.
 

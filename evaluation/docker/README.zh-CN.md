@@ -77,7 +77,7 @@ python -m pipeline run --docker --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-baseline
 ```
 
-默认 `--stage all` 会等全部评审任务结束后，再评测选中的样本。评审失败时，失败前已经生成的意见仍会保留并进入评测。取消或致命运行错误会停止流水线。Docker `--preview` 会跳过评测。
+默认 `--stage all` 下，每条样本评审完成即开始匹配；全部评审任务结束后在宿主汇总最终指标，与整批评价结果一致。评审失败时，失败前已经生成的意见仍会保留并进入评测。取消或致命运行错误会停止流水线。Docker `--preview` 会跳过评测。
 
 只重试已有 run 中的失败样本时，在相同 `--run-id` 上增加 `--retry`：
 

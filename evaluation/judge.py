@@ -18,13 +18,16 @@ JUDGE_USE_MOCK），本模块直接读取，不再经过中间映射：
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import difflib
 import json
 import logging
 import os
 import re
+import threading
+import weakref
 from collections import defaultdict
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from typing_extensions import deprecated
 
@@ -48,22 +51,94 @@ def _judge_concurrency() -> int:
         return 3
 
 
-_llm_semaphore = asyncio.Semaphore(_judge_concurrency())
+class _LoopResources:
+    """Per-event-loop judge resources: semaphore plus cached LLM client.
+
+    asyncio primitives and AsyncOpenAI/httpx clients bind to the event loop
+    they first run on. Sharing them across loops (one asyncio.run per eval
+    round, or the persistent judge loop below) raises "is bound to a
+    different event loop". Keying resources by the running loop keeps every
+    loop independent and lets each round create its own.
+    """
+
+    __slots__ = ("semaphore", "client")
+
+    def __init__(self) -> None:
+        self.semaphore = asyncio.Semaphore(_judge_concurrency())
+        self.client = None
+
+
+_loop_resources_map: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, _LoopResources]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _loop_resources() -> _LoopResources:
+    loop = asyncio.get_running_loop()
+    resources = _loop_resources_map.get(loop)
+    if resources is None:
+        resources = _LoopResources()
+        _loop_resources_map[loop] = resources
+    return resources
+
 
 # LLM 客户端延迟初始化，避免 Mock 模式下强依赖网络配置
-_llm_client = None
-
-
 def _get_llm_client():
-    global _llm_client
-    if _llm_client is None:
+    resources = _loop_resources()
+    if resources.client is None:
         from openai import AsyncOpenAI
 
-        _llm_client = AsyncOpenAI(
+        resources.client = AsyncOpenAI(
             base_url=os.getenv(config.JUDGE_BASE_URL_VAR),
             api_key=os.getenv(config.JUDGE_API_KEY_VAR),
         )
-    return _llm_client
+    return resources.client
+
+
+# Persistent judge event loop: streaming evaluation submits coroutines from
+# review threads, so per-instance evaluation never needs a fresh loop.
+_judge_loop: Optional[asyncio.AbstractEventLoop] = None
+_judge_loop_lock = threading.Lock()
+
+
+def _ensure_judge_loop() -> asyncio.AbstractEventLoop:
+    """Create the persistent judge event loop once, in a daemon thread."""
+    global _judge_loop
+    with _judge_loop_lock:
+        if _judge_loop is None or _judge_loop.is_closed():
+            loop = asyncio.new_event_loop()
+            thread = threading.Thread(
+                target=loop.run_forever, name="aacr-judge-loop", daemon=True
+            )
+            thread.start()
+            _judge_loop = loop
+        return _judge_loop
+
+
+def run_on_judge_loop(coro_factory) -> "concurrent.futures.Future":
+    """Schedule a coroutine factory on the persistent judge loop.
+
+    Callable from any thread (including review worker threads); the returned
+    future never blocks the caller unless it is explicitly awaited.
+    """
+    loop = _ensure_judge_loop()
+    return asyncio.run_coroutine_threadsafe(coro_factory(), loop)
+
+
+def shutdown_judge_loop(timeout: float = 10.0) -> None:
+    """Best-effort shutdown of the persistent judge loop; never raises."""
+    global _judge_loop
+    with _judge_loop_lock:
+        loop = _judge_loop
+        _judge_loop = None
+    if loop is None or loop.is_closed():
+        return
+    try:
+        future = asyncio.run_coroutine_threadsafe(loop.shutdown_asyncgens(), loop)
+        future.result(timeout)
+    except Exception:
+        pass
+    loop.call_soon_threadsafe(loop.stop)
 
 
 def _mock_semantic_match(reference_note: str, generated_note: str) -> bool:
@@ -327,7 +402,7 @@ Example:
 Your answer:
 """
 
-    async with _llm_semaphore:
+    async with _loop_resources().semaphore:
         try:
             response = await _get_llm_client().chat.completions.create(
                 model=os.getenv(config.JUDGE_MODEL_VAR, "file_level_judge_model"),

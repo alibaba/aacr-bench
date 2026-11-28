@@ -51,7 +51,7 @@ evaluation/
 
 评审前优先使用本地仓库或压缩包缓存；缓存不可用时，先下载 Hugging Face 仓库快照，快照不可用时再从 GitHub 克隆对应仓库。缓存目录由程序管理，不应指向开发中的仓库或共享只读目录。
 
-`--docker` 只改变评审阶段，评测始终在宿主机执行。`--stage review` 只评审；除 `--retry` 流程外，`--stage eval` 在宿主机评测已有结果，不能与 `--docker` 同用；默认 `--stage all` 等全部选中样本的评审任务结束后，在宿主统一评测。Docker 评审失败会保留结构化部分意见，包括仅存在于 MCP partial 的结果。使用 `--retry` 时，失败样本会先归档再重跑，且只有全部选中样本成功后才进入评测；仍有失败时命令返回非零并跳过评测。取消或致命运行错误会停止流水线。
+`--docker` 只改变评审阶段，评测始终在宿主机执行。`--stage review` 只评审；除 `--retry` 流程外，`--stage eval` 在宿主机评测已有结果，不能与 `--docker` 同用；默认 `--stage all` 下，每条样本评审完成即开始匹配（分片落盘在指标目录的 `eval_instances/`），全部选中样本的评审任务结束后在宿主汇总最终指标，结果与整批评价一致。Docker 评审失败会保留结构化部分意见，包括仅存在于 MCP partial 的结果。使用 `--retry` 时，失败样本会先归档再重跑，且只有全部选中样本成功后才进入评测；仍有失败时命令返回非零并跳过评测。取消或致命运行错误会停止流水线。
 
 默认按文件匹配生成意见与参考意见，计算精确率（Precision）、召回率（Recall）和平衡分数（Balanced Score）。生成意见至少匹配一条此前尚未匹配的参考意见，才计入精确率分子。定义见[指标说明](../docs/zh/metrics.md)，数据背景见[项目 README](../README.zh-CN.md)。
 
@@ -252,13 +252,13 @@ python -m pipeline run --stage eval --reviewer ocr \
 评审命令可添加 `--concurrency 4`；实际并发数受所选仓库数限制，裁判并发由 `JUDGE_CONCURRENCY` 单独控制。
 
 需要再次评测已有结果时，可执行：
-
 ```bash
 python -m pipeline run --stage eval --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl \
   --limit 2 --run-id v2-review --eval-rounds 1
 ```
 
+每次命令都使用已保存的评审结果。裁判配置与结果文件未变化时，再次评测会复用已持久化的裁判分片（`--eval-rounds > 1` 时各轮重放缓存而非重新采样）；删除该 run 的 `metrics/.../eval_instances/` 目录可强制重新采样。比较评测结果前先保留上一次的指标文件。
 每次命令使用已有评审结果。需要比较不同评测结果时，先保留上一次的指标文件。
 
 ### 查看结果
@@ -268,7 +268,7 @@ python -m pipeline run --stage eval --reviewer ocr \
 | 位置 | 内容 |
 | --- | --- |
 | `results/<dataset>/<reviewer>/<run-name>/` | 每样本评审结果在 `instances/` 子目录，`summary_<reviewer>.json` 在根目录；旧版本创建的 run 目录每样本文件平铺，仍可读取 |
-| `metrics/<dataset>/<reviewer>/<run-name>/` | 指标汇总和每条样本的匹配结果 |
+| `metrics/<dataset>/<reviewer>/<run-name>/` | 指标汇总、每条样本的匹配结果，以及 `eval_instances/` 下的逐样本评测分片（按轮次、裁判配置与结果文件内容为键的裁判结果缓存；删除 `eval_instances/` 可强制重新采样） |
 
 先核对评审摘要中的样本数和状态，再解读指标；退出码 0 不代表所有样本成功。结果缺失、不可读取、JSON 无法解析或顶层不是对象时计入 `missing_instances` 并排除指标分母；可解析对象中的空意见仍参与评测，已保存的失败或非结构化输出也可能被视为零意见；应根据摘要状态和结果字段识别。裁判错误可能产生空匹配，应核对日志中的裁判模式和错误；模型用量和耗时汇总只统计评审阶段。
 

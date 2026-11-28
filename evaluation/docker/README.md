@@ -77,7 +77,7 @@ python -m pipeline run --docker --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-baseline
 ```
 
-The default `--stage all` waits for every review task to finish and then evaluates the selected samples on the host. A failed review still keeps any findings produced before the failure, and those findings are included in evaluation. Cancellation or a fatal runner error stops the pipeline. Docker `--preview` skips evaluation.
+The default `--stage all` starts matching each sample as soon as its review finishes; final metrics are aggregated on the host once every review task is done, identical to a full batch evaluation. A failed review still keeps any findings produced before the failure, and those findings are included in evaluation. Cancellation or a fatal runner error stops the pipeline. Docker `--preview` skips evaluation.
 
 To retry only the failed samples in an existing run, add `--retry` and keep the same `--run-id`:
 

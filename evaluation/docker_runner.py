@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import config
 from repo_utils import RepoPreparer, log
@@ -842,6 +842,37 @@ def run_from_args(args: Any) -> int:
     return run_review_stage(instances, config.run_dir(benchmark, config_value.reviewer, config_value.run_id), config_value)
 
 
+def _ensure_failure_result_file(
+    run_dir: Path,
+    config_value: DockerReviewConfig,
+    outcome: Dict[str, Any],
+    instance: ReviewInstance,
+) -> None:
+    """Write the empty-failure placeholder for one failed attempt (idempotent).
+
+    Streaming evaluation reads the canonical result file as soon as an
+    instance finishes, so the placeholder must exist before the completion
+    hook fires; the post-loop sweep keeps calling this for safety.
+    """
+    if outcome.get("status") == "ok":
+        return
+    partial_path = config.result_path(run_dir, instance.instance_id)
+    if outcome.get("partial_result") and partial_path.is_file() and not partial_path.is_symlink():
+        return
+    failure = instance.to_dict()
+    failure.pop("reference_comments", None)
+    failure.update({"reviewer": {"ocr":"ocr", "claude":"claude-code/code-review", "codex":"codex"}[config_value.reviewer],
+                    f"{config_value.reviewer}_exit_code": outcome.get("returncode") or -1,
+                    "status": "failed", "error": outcome.get("error", "review failed")})
+    if outcome.get("partial_error"):
+        failure["partial_result_error"] = outcome["partial_error"]
+    if config_value.reviewer == "ocr":
+        failure["review"] = {"comments": []}
+    else:
+        failure["review_output"] = []
+    write_result(config.instance_dir(run_dir), instance.safe_id + ".json", failure, overwrite=True)
+
+
 def _prewarm_repo_cache(
     config_value: DockerReviewConfig,
     instances: Sequence[ReviewInstance],
@@ -927,6 +958,7 @@ def run_review_stage(
     config_value: DockerReviewConfig,
     base_summary: Optional[List[Dict[str, Any]]] = None,
     preflight_metadata: Optional[Dict[str, Any]] = None,
+    on_instance_reviewed: Optional[Callable[[str], None]] = None,
 ) -> int:
     """Complete the supplied review selection before returning to evaluation.
 
@@ -935,6 +967,9 @@ def run_review_stage(
     final summary and manifest describe the complete result set.
     ``preflight_metadata`` lets a retry validate Docker before archiving failed
     artifacts and reuse the same image identity for the review.
+    ``on_instance_reviewed`` fires on the main thread once per completed
+    instance, after its canonical result file (or the failed placeholder)
+    exists, so streaming evaluation can start immediately.
     """
     _validate_options(config_value)
     if not instances:
@@ -1005,6 +1040,9 @@ def run_review_stage(
             duration = outcome.get("duration_seconds")
             duration_text = f"{duration}s" if duration is not None else "unknown"
             log(f"[docker] [{completed}/{len(futures)}] {instance.instance_id} {status} {detail} duration={duration_text}")
+            if on_instance_reviewed is not None:
+                _ensure_failure_result_file(run_dir, config_value, outcome, instance)
+                on_instance_reviewed(outcome["instance_id"])
 
     except KeyboardInterrupt:
         interrupted = True
@@ -1026,22 +1064,10 @@ def run_review_stage(
     for outcome in results:
         if outcome["status"] == "ok":
             continue
-        instance = by_id[outcome["instance_id"]]
-        partial_path = config.result_path(run_dir, instance.instance_id)
-        if outcome.get("partial_result") and partial_path.is_file() and not partial_path.is_symlink():
+        instance = by_id.get(outcome["instance_id"])
+        if instance is None:
             continue
-        failure = instance.to_dict()
-        failure.pop("reference_comments", None)
-        failure.update({"reviewer": {"ocr":"ocr", "claude":"claude-code/code-review", "codex":"codex"}[config_value.reviewer],
-                        f"{config_value.reviewer}_exit_code": outcome.get("returncode") or -1,
-                        "status": "failed", "error": outcome.get("error", "review failed")})
-        if outcome.get("partial_error"):
-            failure["partial_result_error"] = outcome["partial_error"]
-        if config_value.reviewer == "ocr":
-            failure["review"] = {"comments": []}
-        else:
-            failure["review_output"] = []
-        write_result(config.instance_dir(run_dir), instance.safe_id + ".json", failure, overwrite=True)
+        _ensure_failure_result_file(run_dir, config_value, outcome, instance)
     previous = {
         entry["instance_id"]: entry
         for entry in (base_summary or [])
