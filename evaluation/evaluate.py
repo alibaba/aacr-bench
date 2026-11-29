@@ -373,12 +373,21 @@ def _file_sha256(path: Path) -> Optional[str]:
 def _shard_fingerprint(
     results_dir: Path,
     reviewer: str,
-    instance_id: str,
+    instance: ReviewInstance,
     line_k: int,
     use_deprecated_score: bool,
 ) -> Dict[str, Any]:
-    """Identity of one shard: judge configuration plus result-file content."""
-    result_file = config.find_result_file(results_dir, instance_id)
+    """Identity of one shard: judge config plus both sides of the comparison.
+
+    Hashes the reference comments (the ground-truth side) as well as the
+    result file, so re-running evaluation against a different or edited
+    dataset invalidates the cached shards instead of silently replaying them.
+    """
+    reference = build_reference_comments(instance)
+    reference_bytes = json.dumps(
+        reference, ensure_ascii=False, sort_keys=True
+    ).encode("utf-8")
+    result_file = config.find_result_file(results_dir, instance.instance_id)
     return {
         "reviewer": reviewer,
         "line_k": line_k,
@@ -386,6 +395,7 @@ def _shard_fingerprint(
         "judge_use_mock": bool(USE_MOCK_LLM),
         "judge_model": os.getenv(config.JUDGE_MODEL_VAR, ""),
         "judge_base_url": os.getenv(config.JUDGE_BASE_URL_VAR, ""),
+        "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
         "result_sha256": _file_sha256(result_file) if result_file else None,
     }
 
@@ -517,7 +527,7 @@ async def evaluate_instance_cached(
 ) -> Dict[str, Any]:
     """Evaluate one instance with the shard cache: reuse on fingerprint match."""
     fingerprint = _shard_fingerprint(
-        results_dir, reviewer, instance.instance_id, line_k, use_deprecated_score
+        results_dir, reviewer, instance, line_k, use_deprecated_score
     )
     shard = _load_cached_shard(
         output_dir, round_index, instance.instance_id, fingerprint
