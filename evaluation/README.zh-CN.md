@@ -267,7 +267,7 @@ python -m pipeline run --stage eval --reviewer ocr \
 
 | 位置 | 内容 |
 | --- | --- |
-| `results/<dataset>/<reviewer>/<run-name>/` | 每样本评审结果在 `instances/` 子目录，`summary_<reviewer>.json` 在根目录；旧版本创建的 run 目录每样本文件平铺，仍可读取 |
+| `results/<dataset>/<reviewer>/<run-name>/` | 每样本评审结果在 `instances/` 子目录，`summary_<reviewer>.json` 在根目录；旧版本创建的 run 目录每样本文件平铺，仍可读取。符号链接形式的结果文件会被拒绝（计为 missing），手工重组的 run 目录不会静默跟随链接 |
 | `metrics/<dataset>/<reviewer>/<run-name>/` | 指标汇总、每条样本的匹配结果，以及 `eval_instances/` 下的逐样本评测分片（按轮次、裁判配置与结果文件内容为键的裁判结果缓存；删除 `eval_instances/` 可强制重新采样） |
 
 先核对评审摘要中的样本数和状态，再解读指标；退出码 0 不代表所有样本成功。结果缺失、不可读取、JSON 无法解析或顶层不是对象时计入 `missing_instances` 并排除指标分母；可解析对象中的空意见仍参与评测，已保存的失败或非结构化输出也可能被视为零意见；应根据摘要状态和结果字段识别。裁判错误可能产生空匹配，应核对日志中的裁判模式和错误；模型用量和耗时汇总只统计评审阶段。

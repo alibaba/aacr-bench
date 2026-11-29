@@ -98,12 +98,13 @@ def _get_llm_client():
 # Persistent judge event loop: streaming evaluation submits coroutines from
 # review threads, so per-instance evaluation never needs a fresh loop.
 _judge_loop: Optional[asyncio.AbstractEventLoop] = None
+_judge_loop_thread: Optional[threading.Thread] = None
 _judge_loop_lock = threading.Lock()
 
 
 def _ensure_judge_loop() -> asyncio.AbstractEventLoop:
     """Create the persistent judge event loop once, in a daemon thread."""
-    global _judge_loop
+    global _judge_loop, _judge_loop_thread
     with _judge_loop_lock:
         if _judge_loop is None or _judge_loop.is_closed():
             loop = asyncio.new_event_loop()
@@ -112,6 +113,7 @@ def _ensure_judge_loop() -> asyncio.AbstractEventLoop:
             )
             thread.start()
             _judge_loop = loop
+            _judge_loop_thread = thread
         return _judge_loop
 
 
@@ -126,11 +128,17 @@ def run_on_judge_loop(coro_factory) -> "concurrent.futures.Future":
 
 
 def shutdown_judge_loop(timeout: float = 10.0) -> None:
-    """Best-effort shutdown of the persistent judge loop; never raises."""
-    global _judge_loop
+    """Best-effort shutdown of the persistent judge loop; never raises.
+
+    Call only after every submitted future has been resolved; pending
+    submissions would otherwise be abandoned mid-flight.
+    """
+    global _judge_loop, _judge_loop_thread
     with _judge_loop_lock:
         loop = _judge_loop
+        thread = _judge_loop_thread
         _judge_loop = None
+        _judge_loop_thread = None
     if loop is None or loop.is_closed():
         return
     try:
@@ -139,6 +147,14 @@ def shutdown_judge_loop(timeout: float = 10.0) -> None:
     except Exception:
         pass
     loop.call_soon_threadsafe(loop.stop)
+    # Bounded join plus close so repeated shutdown/recreate cycles do not
+    # leak selector file descriptors or leave open loops behind.
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=timeout)
+    try:
+        loop.close()
+    except Exception:
+        pass
 
 
 def _mock_semantic_match(reference_note: str, generated_note: str) -> bool:

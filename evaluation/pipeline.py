@@ -260,6 +260,22 @@ def _prepare_retry(
                 raise RetryError(
                     f"cannot archive failed result {result_file.name}: {status}"
                 )
+        else:
+            # A symlink occupying the canonical write path is invisible to the
+            # resolver; archive it so the retried review writes a regular file
+            # (host reviewers open("w") through symlinks, which would keep the
+            # instance failed forever).
+            result_link = config.result_path(results_dir, instance.instance_id)
+            if result_link.is_symlink():
+                archived_result_path = archive_dir / "results" / result_link.name
+                status = _archive_copy_or_move(result_link, archived_result_path)
+                archived.append(
+                    {"kind": "result", "path": result_link.name, "status": status}
+                )
+                if status not in ("moved", "copied"):
+                    raise RetryError(
+                        f"cannot archive failed result {result_link.name}: {status}"
+                    )
         partial_file = config.find_partial_file(results_dir, instance.instance_id)
         if partial_file is not None:
             status = _archive_copy_or_move(
@@ -271,6 +287,20 @@ def _prepare_retry(
                 raise RetryError(
                     f"cannot archive failed partial {partial_file.name}: {status}"
                 )
+        else:
+            partial_link = config.partial_path(results_dir, instance.instance_id)
+            if partial_link.is_symlink():
+                status = _archive_copy_or_move(
+                    partial_link,
+                    archive_dir / "results" / partial_link.name,
+                )
+                archived.append(
+                    {"kind": "partial", "path": partial_link.name, "status": status}
+                )
+                if status not in ("moved", "copied"):
+                    raise RetryError(
+                        f"cannot archive failed partial {partial_link.name}: {status}"
+                    )
         attempt_value = entry.get("attempt_dir")
         if isinstance(attempt_value, str) and attempt_value:
             attempt_path = Path(attempt_value)

@@ -267,7 +267,7 @@ Each command uses the saved review results. Re-running evaluation reuses the per
 
 | Location | Contents |
 | --- | --- |
-| `results/<dataset>/<reviewer>/<run-name>/` | Per-sample review results under `instances/` plus `summary_<reviewer>.json` at the root; run directories from older versions keep per-sample files flat and remain readable |
+| `results/<dataset>/<reviewer>/<run-name>/` | Per-sample review results under `instances/` plus `summary_<reviewer>.json` at the root; run directories from older versions keep per-sample files flat and remain readable. Symlinked result files are rejected (counted as missing) so a manually reconstructed run directory cannot silently follow links |
 | `metrics/<dataset>/<reviewer>/<run-name>/` | Metric summary, per-sample matches, and per-sample evaluation shards under `eval_instances/` (judge result cache keyed by round, judge configuration and result-file content; delete `eval_instances/` to force fresh judge sampling) |
 
 Check the sample count and statuses in the review summary before interpreting metrics; exit code 0 does not establish that all samples succeeded. Missing or unreadable files, malformed JSON, and non-object results count toward `missing_instances` and are excluded from denominators; empty comments in a parsed object are still evaluated. Saved failures or unstructured responses may also be treated as zero comments; inspect their status and result fields. Judge errors can produce empty matches, so check the logged mode and errors. Model usage and duration summaries cover the review stage only.

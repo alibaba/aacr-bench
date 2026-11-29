@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -723,9 +724,10 @@ class StreamingEvaluator:
     def cancel(self) -> None:
         """Stop accepting new submissions.
 
-        Coroutines already submitted are deliberately left to finish: their
-        persisted shards stay valid for a later aggregation, and the bounded
-        in-flight judge spend is the price of keeping those shards.
+        In the current call topology the caller returns (and the process
+        exits) right after cancel(), so coroutines still in flight are
+        abandoned when the daemon judge thread dies; only shards already
+        persisted atomically remain valid for a later aggregation.
         """
         with self._lock:
             self._cancelled = True
@@ -734,12 +736,23 @@ class StreamingEvaluator:
         """Wait for every submitted evaluation to finish; return failure count."""
         with self._lock:
             futures = list(self._futures)
+        total = len(futures)
+        print(f"流式评测: 排空 {total} 个在途的逐样本评测", flush=True)
         errors = 0
+        completed = 0
+        last_report = time.monotonic()
         for future in futures:
             try:
                 future.result()
             except Exception:  # noqa: BLE001 - aggregation recomputes failures
                 errors += 1
+            completed += 1
+            now = time.monotonic()
+            if total > 10 and now - last_report >= 60:
+                print(
+                    f"流式评测进度: {completed}/{total} 完成", flush=True
+                )
+                last_report = now
         if errors:
             logging.warning(
                 "[%s] 流式评测有 %d 条样本异常完成，聚合阶段将重新计算",
