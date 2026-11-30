@@ -12067,17 +12067,6 @@
       },
       {
         "is_ai_comment": true,
-        "note": "**Critical Bug**: The `IPAddress(long)` constructor expects the address in host byte order, but `S_addr` is in network byte order. On little-endian systems (x86/x64), this will produce incorrect IP addresses. For example, 192.168.1.1 (0xC0A80101 in network order) would be interpreted as 1.1.168.192.\n\nThe old implementation correctly used a byte array. Consider one of these fixes:\n\n1. Extract bytes in network byte order:\n```csharp\nvar addr = _sockaddr.sin_addr.S_un.S_addr;\nreturn new IPAddress(new byte[] \n{ \n    (byte)(addr >> 24), \n    (byte)(addr >> 16), \n    (byte)(addr >> 8), \n    (byte)addr \n});\n```\n\n2. Or use span if available:\n```csharp\nvar addr = _sockaddr.sin_addr.S_un.S_addr;\nSpan<byte> bytes = stackalloc byte[4];\nBitConverter.TryWriteBytes(bytes, addr);\nif (BitConverter.IsLittleEndian)\n    bytes.Reverse();\nreturn new IPAddress(bytes);\n```\n",
-        "path": "src/Shared/HttpSys/NativeInterop/SocketAddress.cs",
-        "side": "right",
-        "source_model": "Claude-Code/Claude-4.5-Sonnet",
-        "from_line": 46,
-        "to_line": 46,
-        "category": "Code Defect",
-        "context": "Diff Level"
-      },
-      {
-        "is_ai_comment": true,
         "note": "The port conversion uses (short) cast which may cause issues with ports above 32767. Consider using ushort instead to handle the full port range (0-65535).\n",
         "path": "src/Shared/HttpSys/NativeInterop/SocketAddress.cs",
         "side": "right",
