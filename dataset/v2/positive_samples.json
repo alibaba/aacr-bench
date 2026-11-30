@@ -8240,17 +8240,6 @@
       },
       {
         "category": "Maintainability and Readability",
-        "context": "File Level",
-        "from_line": 131,
-        "is_ai_comment": false,
-        "note": "The `checkArguments` method should be marked with `[[noreturn]]` attribute since it throws exceptions and does not return to the caller.",
-        "path": "src/Functions/FunctionStrncmp.cpp",
-        "side": "right",
-        "source_model": "",
-        "to_line": 131
-      },
-      {
-        "category": "Maintainability and Readability",
         "context": "Diff Level",
         "from_line": 219,
         "is_ai_comment": false,
