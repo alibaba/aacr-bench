@@ -31,10 +31,10 @@ The table reports the positive reference data used for evaluation:
 
 | Version | PRs | Reference comments | Repositories |
 | --- | ---: | ---: | ---: |
-| [v1 (positive)](dataset/v1/positive_samples.json) | 196 | 1,506 | 50 |
-| [v2](dataset/v2/positive_samples.json) | 151 | 944 | 42 |
+| [v1 (positive)](dataset/v1/positive_samples.json) | 196 | 1,505 | 50 |
+| [v2](dataset/v2/positive_samples.json) | 151 | 943 | 42 |
 
-`evaluation/` contains the pipeline for generating review comments and evaluating them against the positive references listed above. v1 also provides a [negative dataset](dataset/v1/negative_samples.json) containing 155 PRs and 639 comments; the positive and negative files together cover 200 unique PRs.
+`evaluation/` contains the pipeline for generating review comments and evaluating them against the positive references listed above. v1 also provides a [negative dataset](dataset/v1/negative_samples.json) containing 155 PRs and 640 comments; the positive and negative files together cover 200 unique PRs.
 
 ![AACR-Bench overview](imgs/aacr-overview.jpg)
 
