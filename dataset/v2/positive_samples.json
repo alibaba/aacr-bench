@@ -2612,17 +2612,6 @@
       {
         "category": "Code Defect",
         "context": "File Level",
-        "from_line": 59,
-        "is_ai_comment": true,
-        "note": "Bug: `request.path` in aiohttp excludes the query string. So `request.path.lower().endswith(IMG_EXTENSIONS)` will be false for URLs like `/image.jpg?v=123` (common cache-busting pattern), meaning no Cache-Control header will be set. Your unit test `test_query_strings_ignored` would fail against this implementation. Consider using `request.path` (already no query) but ensure the request is constructed correctly, or explicitly parse `request.rel_url.path` / `request.raw_path` depending on intended behavior. If you want to ignore query strings while handling real requests, keep `request.path` and adjust tests; if you want to handle raw URLs with `?` included, use `request.raw_path` and split on `?`.",
-        "path": "server.py",
-        "side": "right",
-        "source_model": "GPT-5.2",
-        "to_line": 59
-      },
-      {
-        "category": "Code Defect",
-        "context": "File Level",
         "from_line": 63,
         "is_ai_comment": true,
         "note": "Caching 404 responses for 1 hour (`ONE_HOUR`) is risky for image resources. If an image is generated shortly after a failed request (e.g., in a polling scenario or asynchronous generation), the client might continue to see the cached 404 error instead of the new image. Consider using `no-cache` or a much shorter duration for 404s.\n",

@@ -1839,6 +1839,17 @@
     "comments": [
       {
         "is_ai_comment": true,
+        "note": "Bug: `request.path` in aiohttp excludes the query string. So `request.path.lower().endswith(IMG_EXTENSIONS)` will be false for URLs like `/image.jpg?v=123` (common cache-busting pattern), meaning no Cache-Control header will be set. Your unit test `test_query_strings_ignored` would fail against this implementation. Consider using `request.path` (already no query) but ensure the request is constructed correctly, or explicitly parse `request.rel_url.path` / `request.raw_path` depending on intended behavior. If you want to ignore query strings while handling real requests, keep `request.path` and adjust tests; if you want to handle raw URLs with `?` included, use `request.raw_path` and split on `?`.",
+        "path": "server.py",
+        "side": "right",
+        "source_model": "GPT-5.2",
+        "from_line": 59,
+        "to_line": 59,
+        "category": "Code Defect",
+        "context": "File Level"
+      },
+      {
+        "is_ai_comment": true,
         "note": "Serious logic issue: The condition for status codes 301 and 308 is unreachable. The condition `elif 300 <= response.status < 400` comes before and will catch all 3xx status codes (including 301 and 308) before they can reach the specific check. This means permanent redirects (301, 308) will get 'no-cache' instead of 'public, max-age={ONE_DAY}'. The specific checks for 301/308 should be placed before the general 3xx condition.\n\n```suggestion\n        elif response.status == 301 or response.status == 308:\n            # Permanent redirects - cache for 1 day\n            response.headers.setdefault('Cache-Control', f\"public, max-age={ONE_DAY}\")\n        elif response.status == 302 or response.status == 303 or response.status == 307:\n            # Temporary redirects - no cache\n            response.headers.setdefault('Cache-Control', 'no-cache')\n        elif 300 <= response.status < 400:\n```",
         "path": "server.py",
         "side": "right",
