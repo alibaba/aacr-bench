@@ -442,7 +442,7 @@ async def evaluate_file_level_semantics(
 
     for record, matched, reason in await asyncio.gather(*tasks):
         record["matched_gt_indices"] = matched
-        record["judge_reason"] = reason[:500]
+        record["judge_reason"] = reason
         matched_ref_indices.update(matched)
 
     for idx, ref in enumerate(reference_comments):

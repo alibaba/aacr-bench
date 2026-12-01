@@ -182,7 +182,7 @@ def _append_error(collector_dir: Path, message: str, run_id: Optional[str] = Non
             "at": datetime.now(timezone.utc).isoformat(),
             "instance_id": os.environ.get(INSTANCE_ID_ENV),
             "run_id": run_id if run_id is not None else os.environ.get(RUN_ID_ENV),
-            "error": message[:500],
+            "error": message,
         }
         with (collector_dir / COLLECTOR_ERRORS_LOG).open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
