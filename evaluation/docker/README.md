@@ -119,7 +119,7 @@ Reusing a run ID without `--retry` prints a warning, then reviews every selected
 | `--retry` | Off. Archive and rerun only failed samples from an existing `--run-id`; keep successful results. |
 | `--concurrency` | 1 PR container at a time. |
 | `--cpus` / `--memory` | 1 CPU / 2g per container. The sum of concurrent containers' memory limits must not exceed 50% of the Docker daemon's memory. |
-| `--timeout-minutes` | Reviewer timeout defaults to 30 minutes. The container's overall timeout allows extra time for repository preparation, review completion and cleanup, and is at least two hours. |
+| `--timeout-minutes` | Per-instance reviewer timeout, defaulting to 30 minutes. The container's overall runtime limit automatically adds margins on top of this value for repository preparation, reviewer wind-down and final cleanup, with a two-hour floor, so raising this value is never clipped by the container limit. |
 | `--ocr-command` / `--max-tools` | OCR executable inside the image and the per-file tool limit. |
 
 Containers run as a non-root user with a read-only root filesystem and limits on CPU, memory, process count and writable temporary storage. Codex runs without its own sandbox inside the container; Docker's restrictions still apply. Custom images must set a non-root `USER` and must not declare `VOLUME`.

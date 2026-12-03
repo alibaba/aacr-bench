@@ -44,6 +44,8 @@ This example uses the **v2 dataset and OpenCodeReview**. Obtain this repository'
 
 See the [evaluation guide](evaluation/README.md) for model configuration, concurrent review, review-only runs, evaluation of saved results, and repository setup.
 
+For containerized review with Docker (image setup, host repository cache, in-container runs, and retries), see the [Docker review guide](evaluation/docker/README.md).
+
 Python 3.11 or newer is supported; the example uses Python 3.12. Install [uv](https://docs.astral.sh/uv/) and Git. OpenCodeReview requires Git 2.41 or newer. Installing reviewer packages through npm also requires Node.js and npm.
 
 ### 1. Install
@@ -110,6 +112,8 @@ Review results are saved to `results/aacr_bench_v2/ocr/v2-baseline/`, and metric
 For v1, select `--version v1` and use `data/aacr_bench.jsonl`. After configuring the corresponding agent and model, select `--reviewer claude` or `--reviewer codex` to use another reviewer.
 
 See the [evaluation guide](evaluation/README.md) for model configuration, concurrent review, review-only runs, evaluation of saved results, and repository setup.
+
+For containerized review with Docker (image setup, host repository cache, in-container runs, and retries), see the [Docker review guide](evaluation/docker/README.md).
 
 
 ## Evaluation Metrics

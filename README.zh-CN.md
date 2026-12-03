@@ -44,6 +44,8 @@ AACR-Bench 是一个面向多种编程语言的自动代码评审评测基准，
 
 模型配置、并发评审、只运行评审、评测已有结果及仓库准备的说明，见[评测指南](evaluation/README.zh-CN.md)。
 
+Docker 容器化评审（镜像准备、宿主仓库缓存、容器内运行与失败重试）的说明，见[Docker 评审指南](evaluation/docker/README.zh-CN.md)。
+
 需要 Python 3.11 及以上，示例使用 Python 3.12。安装 [uv](https://docs.astral.sh/uv/) 和 Git；OpenCodeReview 需要 Git 2.41 及以上。通过 npm 安装评审器时，还需要 Node.js 和 npm。
 
 ### 1. 安装
@@ -110,6 +112,8 @@ python -m pipeline run --reviewer ocr \
 使用 v1 时，将转换命令改为 `--version v1`，数据路径改为 `data/aacr_bench.jsonl`。配置相应 agent 和模型后，通过 `--reviewer claude` 或 `--reviewer codex` 选择其他评审器。
 
 模型配置、并发评审、只运行评审、评测已有结果及仓库准备的说明，见[评测指南](evaluation/README.zh-CN.md)。
+
+Docker 容器化评审（镜像准备、宿主仓库缓存、容器内运行与失败重试）的说明，见[Docker 评审指南](evaluation/docker/README.zh-CN.md)。
 
 
 ## 评测指标
