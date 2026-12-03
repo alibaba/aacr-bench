@@ -1406,6 +1406,17 @@
         "to_line": 10852,
         "category": "Code Defect",
         "context": "Diff Level"
+      },
+      {
+        "is_ai_comment": true,
+        "note": "Potential runtime panic: String slicing may cause index out of bounds. The code attempts to slice t.symbol.Name[4:len(t.symbol.Name)-7] but doesn't check if the string length is at least 11 characters. For short names like 'HTML' or 'Element', this will panic.\n",
+        "path": "internal/checker/checker.go",
+        "side": "right",
+        "source_model": "Deepseek-V3.2",
+        "from_line": 10845,
+        "to_line": 10845,
+        "category": "Code Defect",
+        "context": "Diff Level"
       }
     ],
     "category": "Performance Optimizations"
