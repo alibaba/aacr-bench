@@ -6710,6 +6710,17 @@
         "context": "Diff Level"
       },
       {
+        "is_ai_comment": false,
+        "note": "The `checkArguments` method should be marked with `[[noreturn]]` attribute since it throws exceptions and does not return to the caller.",
+        "path": "src/Functions/FunctionStrncmp.cpp",
+        "side": "right",
+        "source_model": "",
+        "from_line": 131,
+        "to_line": 131,
+        "category": "Maintainability and Readability",
+        "context": "File Level"
+      },
+      {
         "is_ai_comment": true,
         "note": "Spelling/grammar in exception message: \"1st argument must be a string\" is fine, but the `got` parameter for 2nd/3rd args mixes `type->getName()` vs `column->getName()`. For consistency and better diagnostics, use `args[i].type->getName()` in all messages (columns can be `Const(...)` and less clear).\n\n```suggestion\n                \"Function {}'s 3rd argument must be a string, but got {}.\",\n                                getName(),\n                                args[2].type->getName());\n```",
         "path": "src/Functions/FunctionStrncmp.cpp",

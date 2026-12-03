@@ -1,6 +1,6 @@
 {
   "filename": "positive_samples.json",
   "url": "https://raw.githubusercontent.com/alibaba/aacr-bench/main/dataset/v1/positive_samples.json",
-  "sha256": "02c8561f1c3994a26f427d479b2a3f6e6c8e6858161fbc903b45248fa2cb2097",
+  "sha256": "2bd2c89c95694f5990f42e84a5ad2c8ca390589db3c51ef136d06e1f82fb5c25",
   "description": "AACR-Bench positive samples: reference code review comments on real GitHub PRs."
 }

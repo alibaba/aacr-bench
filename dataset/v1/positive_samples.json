@@ -13314,17 +13314,6 @@
       },
       {
         "is_ai_comment": false,
-        "note": "The `checkArguments` method should be marked with `[[noreturn]]` attribute since it throws exceptions and does not return to the caller.",
-        "path": "src/Functions/FunctionStrncmp.cpp",
-        "side": "right",
-        "source_model": "",
-        "from_line": 131,
-        "to_line": 131,
-        "category": "Maintainability and Readability",
-        "context": "File Level"
-      },
-      {
-        "is_ai_comment": false,
         "note": "The `[[unlikely]]` attribute is incorrectly applied to argument validation logic where invalid argument counts are not actually rare occurrences. This contradicts ClickHouse coding conventions and misrepresents the expected frequency of validation failures.",
         "path": "src/Functions/FunctionStrncmp.cpp",
         "side": "right",
