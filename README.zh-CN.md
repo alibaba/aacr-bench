@@ -31,10 +31,10 @@ AACR-Bench 是一个面向多种编程语言的自动代码评审评测基准，
 
 | 版本 | PR 数 | 参考评论数 | 仓库数 |
 | --- | ---: | ---: | ---: |
-| [v1（positive）](dataset/v1/positive_samples.json) | 196 | 1,506 | 50 |
-| [v2](dataset/v2/positive_samples.json) | 151 | 944 | 42 |
+| [v1（positive）](dataset/v1/positive_samples.json) | 196 | 1,505 | 50 |
+| [v2](dataset/v2/positive_samples.json) | 151 | 943 | 42 |
 
-`evaluation/` 目录下的评审意见生成和评测流水线使用上述正例数据。v1 另提供[负例数据集](dataset/v1/negative_samples.json)，包含 155 个 PR、639 条评论，正负文件合计覆盖 200 个唯一 PR。
+`evaluation/` 目录下的评审意见生成和评测流水线使用上述正例数据。v1 另提供[负例数据集](dataset/v1/negative_samples.json)，包含 155 个 PR、640 条评论，正负文件合计覆盖 200 个唯一 PR。
 
 ![AACR-Bench 概览](imgs/aacr-overview.jpg)
 

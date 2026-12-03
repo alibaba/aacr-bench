@@ -7291,17 +7291,6 @@
       {
         "category": "Code Defect",
         "context": "File Level",
-        "from_line": 75,
-        "is_ai_comment": true,
-        "note": "Missing import for urlencoding crate. While the dependency is correctly listed in Cargo.toml, you need to add `use urlencoding;` or `use urlencoding::decode;` to the imports at the top of the file.\n",
-        "path": "crates/uv-cache-key/src/canonical_url.rs",
-        "side": "right",
-        "source_model": "Qwen-Coder-480B",
-        "to_line": 75
-      },
-      {
-        "category": "Code Defect",
-        "context": "File Level",
         "from_line": 90,
         "is_ai_comment": false,
         "note": "The current path decoding logic incorrectly processes percent-encoded slashes (%2F), which would convert them to literal slashes and merge distinct path segments (e.g., \"a%2Fb\" becomes \"a/b\"). This violates URL structural integrity and fails to handle scheme-specific parsing rules for file:// versus https:// URLs as required by the WHATWG URL specification.",
