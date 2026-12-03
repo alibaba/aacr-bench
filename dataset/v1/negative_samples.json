@@ -7660,6 +7660,17 @@
         "to_line": 126,
         "category": "Maintainability and Readability",
         "context": "File Level"
+      },
+      {
+        "is_ai_comment": true,
+        "note": "**Critical Bug: Closure Variable Capture Issue**\n\nThe loop variables `f` and `digest` are being captured by the goroutine closure. Since goroutines run concurrently, by the time they execute, the loop may have already progressed, causing all goroutines to potentially use the last iteration's values.\n\n**Fix:** Shadow the loop variables before using them in the closure:\n```go\nfor f, digest := range temp {\n    f, digest := f, digest  // Create new variables for each iteration\n    g.Go(func() error {\n        // ... rest of the code\n    })\n}\n```\n\nThis issue affects both the `req.Files` and `req.Adapters` processing loops.\n",
+        "path": "cmd/cmd.go",
+        "side": "right",
+        "source_model": "Claude-Code/Claude-4.5-Sonnet",
+        "from_line": 128,
+        "to_line": 139,
+        "category": "Code Defect",
+        "context": "File Level"
       }
     ],
     "category": "Performance Optimizations"

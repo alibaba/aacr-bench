@@ -9517,17 +9517,6 @@
       {
         "category": "Code Defect",
         "context": "File Level",
-        "from_line": 128,
-        "is_ai_comment": true,
-        "note": "**Critical Bug: Closure Variable Capture Issue**\n\nThe loop variables `f` and `digest` are being captured by the goroutine closure. Since goroutines run concurrently, by the time they execute, the loop may have already progressed, causing all goroutines to potentially use the last iteration's values.\n\n**Fix:** Shadow the loop variables before using them in the closure:\n```go\nfor f, digest := range temp {\n    f, digest := f, digest  // Create new variables for each iteration\n    g.Go(func() error {\n        // ... rest of the code\n    })\n}\n```\n\nThis issue affects both the `req.Files` and `req.Adapters` processing loops.\n",
-        "path": "cmd/cmd.go",
-        "side": "right",
-        "source_model": "Claude-Code/Claude-4.5-Sonnet",
-        "to_line": 139
-      },
-      {
-        "category": "Code Defect",
-        "context": "File Level",
         "from_line": 118,
         "is_ai_comment": true,
         "note": "The loop now limits rendering to `termHeight-1` states, which truncates progress output when there are more states than available terminal lines. This is a regression that causes users to lose visibility into progress for items beyond the terminal height. Consider implementing pagination or scrolling, or at minimum ensure users are aware that not all progress is being displayed.",
