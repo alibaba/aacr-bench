@@ -161,7 +161,7 @@ def prepare_instance_result_files(results_dir: Path, instance_id: str, run_id: s
     ``save_result``: the MCP partial has no run id, so it cannot be
     distinguished from the current attempt's output.
     """
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     partial = config.partial_path(results_dir, instance_id).absolute()
     mcp_reset_failed = False
     if partial.is_symlink() or partial.exists():
@@ -1062,7 +1062,7 @@ def save_result(
     repo_path: Optional[Path] = None,
     mcp_disabled: bool = False,
 ) -> Path:
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     out_path = config.result_path(results_dir, instance.instance_id)
     raw_stdout = review_process.stdout or ""
 
@@ -1298,8 +1298,9 @@ def save_result(
         log("Result: no findings captured and collector errors exist — marking collection_error")
 
     safe_id = config.safe_id(instance.instance_id)
-    stream_log_path = results_dir / f"{safe_id}.claude_stream.jsonl"
-    stderr_log_path = results_dir / f"{safe_id}.claude_stderr.log"
+    instance_root = config.instance_dir(results_dir)
+    stream_log_path = instance_root / f"{safe_id}.claude_stream.jsonl"
+    stderr_log_path = instance_root / f"{safe_id}.claude_stderr.log"
     try:
         stream_log_path.write_text(raw_stdout, encoding="utf-8")
         stderr_log_path.write_text(review_process.stderr or "", encoding="utf-8")

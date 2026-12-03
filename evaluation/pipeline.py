@@ -70,7 +70,7 @@ def _review_one_instance(
     timeout_minutes: int,
     preview: bool,
     ocr_command: str = "ocr",
-    max_tools: int = 30,
+    max_tools: int = 50,
     codex_home: Optional[Path] = None,
     on_done: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
@@ -203,12 +203,11 @@ def _prepare_retry(
     retry_ids = set()
     for instance in instances:
         entry = by_id.get(instance.instance_id)
-        result_path = config.result_path(results_dir, instance.instance_id)
+        result_file = config.find_result_file(results_dir, instance.instance_id)
         succeeded = (
             entry is not None
             and entry.get("status") in ("ok", "preview")
-            and result_path.is_file()
-            and not result_path.is_symlink()
+            and result_file is not None
         )
         if succeeded:
             base_summary.append(entry)
@@ -250,28 +249,58 @@ def _prepare_retry(
     archived: List[Dict[str, str]] = []
     for instance in retry_instances:
         entry = by_id.get(instance.instance_id, {})
-        result_path = config.result_path(results_dir, instance.instance_id)
+        result_file = config.find_result_file(results_dir, instance.instance_id)
         archived_result_path = None
         archived_attempt_path = None
-        if result_path.exists() or result_path.is_symlink():
-            archived_result_path = archive_dir / "results" / result_path.name
-            status = _archive_copy_or_move(result_path, archived_result_path)
-            archived.append({"kind": "result", "path": result_path.name, "status": status})
+        if result_file is not None:
+            archived_result_path = archive_dir / "results" / result_file.name
+            status = _archive_copy_or_move(result_file, archived_result_path)
+            archived.append({"kind": "result", "path": result_file.name, "status": status})
             if status not in ("moved", "copied"):
                 raise RetryError(
-                    f"cannot archive failed result {result_path.name}: {status}"
+                    f"cannot archive failed result {result_file.name}: {status}"
                 )
-        partial_path = config.partial_path(results_dir, instance.instance_id)
-        if partial_path.exists() or partial_path.is_symlink():
+        else:
+            # A symlink occupying the canonical write path is invisible to the
+            # resolver; archive it so the retried review writes a regular file
+            # (host reviewers open("w") through symlinks, which would keep the
+            # instance failed forever).
+            result_link = config.result_path(results_dir, instance.instance_id)
+            if result_link.is_symlink():
+                archived_result_path = archive_dir / "results" / result_link.name
+                status = _archive_copy_or_move(result_link, archived_result_path)
+                archived.append(
+                    {"kind": "result", "path": result_link.name, "status": status}
+                )
+                if status not in ("moved", "copied"):
+                    raise RetryError(
+                        f"cannot archive failed result {result_link.name}: {status}"
+                    )
+        partial_file = config.find_partial_file(results_dir, instance.instance_id)
+        if partial_file is not None:
             status = _archive_copy_or_move(
-                partial_path,
-                archive_dir / "results" / partial_path.name,
+                partial_file,
+                archive_dir / "results" / partial_file.name,
             )
-            archived.append({"kind": "partial", "path": partial_path.name, "status": status})
+            archived.append({"kind": "partial", "path": partial_file.name, "status": status})
             if status not in ("moved", "copied"):
                 raise RetryError(
-                    f"cannot archive failed partial {partial_path.name}: {status}"
+                    f"cannot archive failed partial {partial_file.name}: {status}"
                 )
+        else:
+            partial_link = config.partial_path(results_dir, instance.instance_id)
+            if partial_link.is_symlink():
+                status = _archive_copy_or_move(
+                    partial_link,
+                    archive_dir / "results" / partial_link.name,
+                )
+                archived.append(
+                    {"kind": "partial", "path": partial_link.name, "status": status}
+                )
+                if status not in ("moved", "copied"):
+                    raise RetryError(
+                        f"cannot archive failed partial {partial_link.name}: {status}"
+                    )
         attempt_value = entry.get("attempt_dir")
         if isinstance(attempt_value, str) and attempt_value:
             attempt_path = Path(attempt_value)
@@ -343,8 +372,8 @@ def _remaining_failures(
         instance_id = entry["instance_id"]
         if instance_ids is not None and instance_id not in instance_ids:
             continue
-        result_path = config.result_path(results_dir, instance_id)
-        if entry.get("status") not in ("ok", "preview") or not result_path.is_file() or result_path.is_symlink():
+        result_file = config.find_result_file(results_dir, instance_id)
+        if entry.get("status") not in ("ok", "preview") or result_file is None:
             failures.append(entry)
     if instance_ids is not None:
         failures.extend(
@@ -364,8 +393,9 @@ def run_review_stage(
     preview: bool,
     concurrency: int = 1,
     ocr_command: str = "ocr",
-    max_tools: int = 30,
+    max_tools: int = 50,
     base_summary: Optional[List[Dict[str, Any]]] = None,
+    instance_eval_hook: Optional[Callable[[str], None]] = None,
 ) -> List[Dict[str, Any]]:
     """执行评审阶段：逐样本评审并落盘结果文件，返回每条状态摘要。
 
@@ -415,11 +445,12 @@ def run_review_stage(
     progress_lock = threading.Lock()
 
     def on_instance_done(instance_id: str) -> None:
-        if progress_bar is None:
-            return
-        with progress_lock:
-            progress_bar.set_postfix_str(instance_id, refresh=False)
-            progress_bar.update(1)
+        if progress_bar is not None:
+            with progress_lock:
+                progress_bar.set_postfix_str(instance_id, refresh=False)
+                progress_bar.update(1)
+        if instance_eval_hook is not None:
+            instance_eval_hook(instance_id)
 
     def review_group(group: List[ReviewInstance]) -> List[Dict[str, Any]]:
         """串行评审同一 repo 的所有样本。"""
@@ -520,37 +551,43 @@ def run_eval_stage(
         log(f"评测轮数: {eval_rounds}（各轮独立评测后取平均）")
 
     all_results: List[Dict[str, Any]] = []
-    for round_index in range(eval_rounds):
-        if eval_rounds > 1:
-            log(f"--- 评测第 {round_index + 1}/{eval_rounds} 轮 ---")
-        round_label = f"_round_{round_index + 1}" if eval_rounds > 1 else ""
-        result_data = asyncio.run(
-            evaluate.evaluate(
-                instances=instances,
-                results_dir=results_dir,
-                reviewer=reviewer,
-                output_dir=metrics_dir,
-                line_k=line_k,
-                limit=limit_for_eval,
-                round_label=round_label,
-                use_deprecated_score=use_deprecated_score,
+    try:
+        for round_index in range(eval_rounds):
+            if eval_rounds > 1:
+                log(f"--- 评测第 {round_index + 1}/{eval_rounds} 轮 ---")
+            round_label = f"_round_{round_index + 1}" if eval_rounds > 1 else ""
+            result_data = asyncio.run(
+                evaluate.evaluate(
+                    instances=instances,
+                    results_dir=results_dir,
+                    reviewer=reviewer,
+                    output_dir=metrics_dir,
+                    line_k=line_k,
+                    limit=limit_for_eval,
+                    round_label=round_label,
+                    use_deprecated_score=use_deprecated_score,
+                    round_index=round_index + 1,
+                )
             )
-        )
-        all_results.append(result_data)
+            all_results.append(result_data)
 
-    if eval_rounds == 1:
-        evaluate.print_summary(reviewer, all_results[0])
-        return all_results[0]
+        if eval_rounds == 1:
+            evaluate.print_summary(reviewer, all_results[0])
+            return all_results[0]
 
-    # 多轮：计算平均 summary 并落盘
-    average_summary = _average_summaries([r.get("summary", {}) for r in all_results])
-    average_data = {"summary": average_summary, "eval_rounds": eval_rounds}
-    avg_path = Path(metrics_dir) / f"metrics_{reviewer}_average.json"
-    with avg_path.open("w", encoding="utf-8") as handle:
-        json.dump(average_data, handle, ensure_ascii=False, indent=2)
-    log(f"多轮平均指标已保存到: {avg_path}")
-    _print_average_summary(reviewer, average_summary, eval_rounds, use_deprecated_score)
-    return average_data
+        # 多轮：计算平均 summary 并落盘
+        average_summary = _average_summaries([r.get("summary", {}) for r in all_results])
+        average_data = {"summary": average_summary, "eval_rounds": eval_rounds}
+        avg_path = Path(metrics_dir) / f"metrics_{reviewer}_average.json"
+        with avg_path.open("w", encoding="utf-8") as handle:
+            json.dump(average_data, handle, ensure_ascii=False, indent=2)
+        log(f"多轮平均指标已保存到: {avg_path}")
+        _print_average_summary(reviewer, average_summary, eval_rounds, use_deprecated_score)
+        return average_data
+    finally:
+        # Shut the persistent judge loop down after evaluation (idempotent,
+        # best-effort).
+        evaluate.shutdown_judge_loop()
 
 
 def _average_summaries(summaries: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -602,6 +639,20 @@ def run_pipeline(args) -> int:
         log("No instances to process.")
         return 0
 
+    # Streaming evaluation: for --stage all without --preview, start matching
+    # each sample as soon as its review finishes and persist its shard.
+    streamer = None
+    if args.stage == "all" and not args.preview:
+        streamer = evaluate.StreamingEvaluator(
+            instances=instances,
+            results_dir=args.results_dir,
+            reviewer=args.reviewer,
+            metrics_dir=args.metrics_dir,
+            line_k=args.line_k,
+            limit=None,
+            use_deprecated_score=args.use_deprecated_score,
+        )
+
     if args.stage in ("all", "review") or retry:
         review_instances = instances
         base_summary = None
@@ -635,6 +686,8 @@ def run_pipeline(args) -> int:
                 )
                 if docker_metadata is not None:
                     docker_kwargs["preflight_metadata"] = docker_metadata
+                if streamer is not None:
+                    docker_kwargs["on_instance_reviewed"] = streamer.on_instance_reviewed
                 review_code = docker_runner.run_review_stage(
                     review_instances,
                     args.results_dir,
@@ -643,6 +696,8 @@ def run_pipeline(args) -> int:
                 )
                 if review_code != 0:
                     log("Docker review did not complete; automatic evaluation skipped.")
+                    if streamer is not None:
+                        streamer.cancel()
                     return review_code
             else:
                 os.environ.setdefault("GIT_LFS_SKIP_SMUDGE", "1")
@@ -656,6 +711,9 @@ def run_pipeline(args) -> int:
                         preview=args.preview, concurrency=args.concurrency,
                         ocr_command=args.ocr_command, max_tools=args.max_tools,
                         base_summary=base_summary,
+                        instance_eval_hook=(
+                            streamer.on_instance_reviewed if streamer is not None else None
+                        ),
                     )
                 finally:
                     clear_active_repo_preparer()
@@ -668,6 +726,8 @@ def run_pipeline(args) -> int:
             )
             if failures is None:
                 log(f"ERROR: cannot read summary_{args.reviewer}.json after retry.")
+                if streamer is not None:
+                    streamer.cancel()
                 return 1
             if failures:
                 log(
@@ -676,10 +736,15 @@ def run_pipeline(args) -> int:
                 )
                 for entry in failures[:10]:
                     log(f"  failed: {entry.get('instance_id')} ({entry.get('status')})")
+                if streamer is not None:
+                    streamer.cancel()
                 return 1
             log("Retry complete: all selected samples succeeded.")
             if args.stage == "review":
                 return 0
+
+    if streamer is not None:
+        streamer.wait()
 
     preview = args.preview
     if args.stage in ("all", "eval") and not (use_docker and preview):
@@ -699,6 +764,14 @@ def _path_arg(value: str) -> Path:
     return Path(value)
 
 
+def _positive_int(value: str) -> int:
+    """argparse type for integer options that must be positive."""
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def _add_docker_options(parser: argparse.ArgumentParser) -> None:
     """Add the small public Docker surface; internal/test flags stay hidden."""
     parser.add_argument("--cpus", type=float, default=1.0, help="CPU limit per container")
@@ -707,6 +780,11 @@ def _add_docker_options(parser: argparse.ArgumentParser) -> None:
         "--image",
         default=os.environ.get("AACR_DOCKER_IMAGE", "aacr-review:latest"),
         help="Review container image (default $AACR_DOCKER_IMAGE or aacr-review:latest)",
+    )
+    parser.add_argument(
+        "--no-docker-repo-cache",
+        action="store_true",
+        help="Disable the host-side repository cache; every container downloads its own snapshot",
     )
 
 
@@ -740,7 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--repo-dir",
         type=_path_arg,
         default=config.DEFAULT_REPO_DIR,
-        help="仓库 clone 目录",
+        help="宿主评审的仓库缓存目录，由程序管理；Docker 模式下该目录（及其兄弟 snapshots/ 目录）作为宿主缓存根，容器启动前预热一次并以只读方式挂载进容器",
     )
     run_parser.add_argument(
         "--results-dir",
@@ -757,7 +835,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.add_argument(
         "--limit",
-        type=int,
+        type=_positive_int,
         default=None,
         help="只处理标准数据顺序的前 N 条样本",
     )
@@ -769,14 +847,14 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--max-tools",
         type=int,
-        default=30,
-        help="OCR 每个文件最大工具调用轮数（默认 30）；仅 ocr 评审器有效",
+        default=50,
+        help="OCR 每个文件最大工具调用轮数（默认 50，OCR 最低值为 50）；仅 ocr 评审器有效",
     )
     run_parser.add_argument(
         "--timeout-minutes",
         type=int,
         default=None,
-        help="单条样本评审超时（分钟）；缺省 ocr=10 / claude=20 / codex=20",
+        help="单条样本评审超时（分钟）；默认 30",
     )
     run_parser.add_argument(
         "--concurrency",
@@ -788,7 +866,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--line-k", type=int, default=1, help="评测行号匹配容差 k")
     run_parser.add_argument(
         "--eval-rounds",
-        type=int,
+        type=_positive_int,
         default=1,
         help="评测阶段执行轮数（默认 1）；多轮时各轮独立评测后取数值平均作为最终指标",
     )
@@ -855,6 +933,11 @@ def _resolve_run_dir(args: argparse.Namespace, benchmark_name: str) -> tuple:
         run_id = config.make_run_id(args.run_id)
         run_path = config.run_dir(benchmark_name, args.reviewer, run_id)
         log(f"Run directory: {run_path}")
+        if run_path.exists() and not getattr(args, "docker", False) and not getattr(args, "retry", False):
+            log(
+                "WARNING: run directory exists; selected results and summary "
+                "will be overwritten"
+            )
         return run_id, run_path
 
     # 仅 eval 阶段：必须显式指定 --run-id

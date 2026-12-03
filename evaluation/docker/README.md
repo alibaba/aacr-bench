@@ -51,6 +51,8 @@ Containers receive the active reviewer's model settings and credentials, plus op
 
 Each container prepares its own repository, trying a Hugging Face snapshot first and falling back to GitHub. It needs network access to those sources and the review model endpoint. A host repository cache or archive is not required.
 
+Before the containers start, the host pre-warms a repository cache once (via `--repo-dir` and its sibling `snapshots/` directory): the snapshot tar archive plus `SHA256SUMS` for every repository the run needs, or a prepared worktree for repositories the snapshot does not cover. Both directories are bind-mounted read-only into every container at `/work/repo-cache`; the container copies the tar and its checksum into its own writable area, verifies the sha256, and lets the normal repository preparation chain validate, extract and git-check it. A prepared worktree is copied through a staging directory and renamed into place, so an interrupted copy never leaves a half-built target. Any miss, checksum mismatch or copy error degrades to in-container downloading through the normal extraction/checkout failure path, so a broken, missing or partially copied cache does not fail the instance. Pass `--no-docker-repo-cache` to disable the cache (the container command and env then stay exactly as before this feature). The cache root belongs to one run at a time: do not share it with a concurrently running host review or a second Docker run. The run manifest records the pre-warm result per repository, and each per-instance summary entry carries `repo_cache` (`worktree`/`archive`/`miss`/`null` when disabled) plus `materialization_source` (`local`/`archive`/`hf`/`github`).
+
 ## Run
 
 Preview repository preparation without calling a model:
@@ -75,7 +77,7 @@ python -m pipeline run --docker --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-baseline
 ```
 
-The default `--stage all` waits for every review task to finish and then evaluates the selected samples on the host. A failed review still keeps any findings produced before the failure, and those findings are included in evaluation. Cancellation or a fatal runner error stops the pipeline. Docker `--preview` skips evaluation.
+The default `--stage all` starts matching each sample as soon as its review finishes; final metrics are aggregated on the host once every review task is done, identical to a full batch evaluation. A failed review still keeps any findings produced before the failure, and those findings are included in evaluation. Cancellation or a fatal runner error stops the pipeline. Docker `--preview` skips evaluation.
 
 To retry only the failed samples in an existing run, add `--retry` and keep the same `--run-id`:
 
@@ -90,6 +92,12 @@ During review, each completed sample prints a line with the local time, sample I
 
 ```text
 [14:32:10] [docker] [37/151] owner__repo@abc123 ok findings=6 duration=412.8s
+```
+
+While containers are running, a heartbeat line is printed every five minutes so long runs are not silent between completions (pending counts instances not yet completed, queued or in-flight):
+
+```text
+[14:37:10] [docker] heartbeat: pending=114 completed=37 total=151 elapsed=300s
 ```
 
 To evaluate saved results without retrying, leave out `--docker`:
@@ -111,7 +119,7 @@ Reusing a run ID without `--retry` prints a warning, then reviews every selected
 | `--retry` | Off. Archive and rerun only failed samples from an existing `--run-id`; keep successful results. |
 | `--concurrency` | 1 PR container at a time. |
 | `--cpus` / `--memory` | 1 CPU / 2g per container. The sum of concurrent containers' memory limits must not exceed 50% of the Docker daemon's memory. |
-| `--timeout-minutes` | Reviewer timeout defaults to 30 minutes. The container's overall timeout allows extra time for repository preparation, review completion and cleanup, and is at least two hours. |
+| `--timeout-minutes` | Per-instance reviewer timeout, defaulting to 30 minutes. The container's overall runtime limit automatically adds margins on top of this value for repository preparation, reviewer wind-down and final cleanup, with a two-hour floor, so raising this value is never clipped by the container limit. |
 | `--ocr-command` / `--max-tools` | OCR executable inside the image and the per-file tool limit. |
 
 Containers run as a non-root user with a read-only root filesystem and limits on CPU, memory, process count and writable temporary storage. Codex runs without its own sandbox inside the container; Docker's restrictions still apply. Custom images must set a non-root `USER` and must not declare `VOLUME`.
@@ -125,7 +133,7 @@ results/<dataset>/<reviewer>/<run-id>/
 metrics/<dataset>/<reviewer>/<run-id>/
 ```
 
-The results directory contains per-PR JSON files, `summary_<reviewer>.json` and `docker_run.json`. Logs, container IDs and run metadata are in its `docker-logs/` subdirectory. When using `--results-dir`, logs are saved to `<results-dir>/docker-logs/`.
+The results directory contains per-PR JSON files under `instances/`, plus `summary_<reviewer>.json` and `docker_run.json` at the root. Logs, container IDs and run metadata are in its `docker-logs/` subdirectory. Run directories created by older versions keep per-PR files flat; retry and evaluation resolve each file from `instances/` or the legacy flat location. When using `--results-dir`, logs are saved to `<results-dir>/docker-logs/`.
 
 A failed review can still produce partial findings. The runner copies the container's `failed-results/<sample>.json` to the canonical result file, marks it with `review_status: failed` (and `review_error` when available), and keeps those findings for evaluation. If only the MCP `.partial.json` exists for Claude Code or Codex, the runner builds the result from that list. Malformed finding entries are dropped so they cannot break evaluation. Failed attempts that produced no result are written with empty findings. `--retry` archives failed result files, partial files and attempt directories under `retry-archive/<timestamp>/` before rerunning them.
 

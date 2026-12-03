@@ -51,7 +51,7 @@ evaluation/
 
 评审前优先使用本地仓库或压缩包缓存；缓存不可用时，先下载 Hugging Face 仓库快照，快照不可用时再从 GitHub 克隆对应仓库。缓存目录由程序管理，不应指向开发中的仓库或共享只读目录。
 
-`--docker` 只改变评审阶段，评测始终在宿主机执行。`--stage review` 只评审；除 `--retry` 流程外，`--stage eval` 在宿主机评测已有结果，不能与 `--docker` 同用；默认 `--stage all` 等全部选中样本的评审任务结束后，在宿主统一评测。Docker 评审失败会保留结构化部分意见，包括仅存在于 MCP partial 的结果。使用 `--retry` 时，失败样本会先归档再重跑，且只有全部选中样本成功后才进入评测；仍有失败时命令返回非零并跳过评测。取消或致命运行错误会停止流水线。
+`--docker` 只改变评审阶段，评测始终在宿主机执行。`--stage review` 只评审；除 `--retry` 流程外，`--stage eval` 在宿主机评测已有结果，不能与 `--docker` 同用；默认 `--stage all` 下，每条样本评审完成即开始匹配（分片落盘在指标目录的 `eval_instances/`），全部选中样本的评审任务结束后在宿主汇总最终指标，结果与整批评价一致。Docker 评审失败会保留结构化部分意见，包括仅存在于 MCP partial 的结果。使用 `--retry` 时，失败样本会先归档再重跑，且只有全部选中样本成功后才进入评测；仍有失败时命令返回非零并跳过评测。取消或致命运行错误会停止流水线。
 
 默认按文件匹配生成意见与参考意见，计算精确率（Precision）、召回率（Recall）和平衡分数（Balanced Score）。生成意见至少匹配一条此前尚未匹配的参考意见，才计入精确率分子。定义见[指标说明](../docs/zh/metrics.md)，数据背景见[项目 README](../README.zh-CN.md)。
 
@@ -134,14 +134,14 @@ evaluation/
 | `--docker` | 关闭 | 评审意见生成阶段改在 Docker 容器中执行，结果保存在宿主机；指标评测仍在宿主机完成；除 `--retry` 流程外不可与 `--stage eval` 同时使用 |
 | `--retry` | 关闭 | 重试已有 `--run-id` 中的失败样本；归档失败日志并保留成功结果；仅当全部选中样本成功后才评测 |
 | `--run-id` | 评审时自动生成 | 运行名称；使用默认保存目录且只执行评测时，需要已有的运行名称 |
-| `--limit` | 全部 | 取 JSONL 前 N 条样本，使用正整数 |
+| `--limit` | 全部 | 取 JSONL 前 N 条样本，必须为正整数 |
 | `--concurrency` | `1` | 宿主模式为并发评审的仓库组数，同一仓库串行；`--docker` 模式为并发 PR 容器数 |
 | `--timeout-minutes` | `30` | 每条样本的评审超时，单位为分钟 |
-| `--eval-rounds` | `1` | 裁判评测轮数，使用正整数 |
-| `--repo-dir` | `repo/` | 宿主评审的仓库缓存目录，由程序管理；Docker 模式不使用该目录 |
+| `--eval-rounds` | `1` | 裁判评测轮数，必须为正整数 |
+| `--repo-dir` | `repo/` | 宿主评审的仓库缓存目录，由程序管理；Docker 模式下该目录及其兄弟 `snapshots/` 目录作为宿主缓存根，启动容器前预热一次并以只读方式共享给容器 |
 | `--results-dir` | 自动选择 | 评审结果和指标直接保存到指定目录，不按运行名称生成目录 |
 | `--ocr-command` | `ocr` | PATH 环境变量可找到的 OCR 命令名或二进制绝对路径；Docker 模式中的路径必须在镜像内可用 |
-| `--max-tools` | `30` | 传给 OCR 的每文件工具调用限制；取值范围由 OCR 决定 |
+| `--max-tools` | `50` | 传给 OCR 的每文件工具调用限制；OCR 最低值为 50 |
 | `--preview` | 关闭 | 检查仓库与差异，不调用评审模型；配合 `--stage review`。Docker 预览自动跳过评测 |
 | `--use-deprecated-score` | 关闭 | 使用旧逐条语义及行号评分 |
 | `--line-k` | `1` | 仅影响旧评分的行号容差 |
@@ -245,21 +245,20 @@ python -m pipeline run --stage eval --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id v2-review
 ```
 
-两次命令应使用相同的数据文件及顺序、评审器、样本数和运行名称。新的评审实验使用新的名称；再次使用同一名称可能覆盖已有结果。建议名称以英文字母或数字开头和结尾，中间可使用点、下划线或连字符，例如 `v2-review`；评测时使用评审日志显示的运行目录名称。
+两次命令应使用相同的数据文件及顺序、评审器、样本数和运行名称。新的评审实验使用新的名称；再次使用同一名称可能覆盖已有结果（run 目录已存在时流水线会输出警告）。建议名称以英文字母或数字开头和结尾，中间可使用点、下划线或连字符，例如 `v2-review`；评测时使用评审日志显示的运行目录名称。
 
 ### 并发与重复评测
 
 评审命令可添加 `--concurrency 4`；实际并发数受所选仓库数限制，裁判并发由 `JUDGE_CONCURRENCY` 单独控制。
 
 需要再次评测已有结果时，可执行：
-
 ```bash
 python -m pipeline run --stage eval --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl \
   --limit 2 --run-id v2-review --eval-rounds 1
 ```
 
-每次命令使用已有评审结果。需要比较不同评测结果时，先保留上一次的指标文件。
+每次命令都使用已保存的评审结果。裁判配置与结果文件未变化时，再次评测会复用已持久化的裁判分片（`--eval-rounds > 1` 时各轮重放缓存而非重新采样）；删除该 run 的 `metrics/.../eval_instances/` 目录可强制重新采样。比较评测结果前先保留上一次的指标文件。
 
 ### 查看结果
 
@@ -267,8 +266,8 @@ python -m pipeline run --stage eval --reviewer ocr \
 
 | 位置 | 内容 |
 | --- | --- |
-| `results/<dataset>/<reviewer>/<run-name>/` | 单样本评审结果及 `summary_<reviewer>.json` |
-| `metrics/<dataset>/<reviewer>/<run-name>/` | 指标汇总和每条样本的匹配结果 |
+| `results/<dataset>/<reviewer>/<run-name>/` | 每样本评审结果在 `instances/` 子目录，`summary_<reviewer>.json` 在根目录；旧版本创建的 run 目录每样本文件平铺，仍可读取。符号链接形式的结果文件会被拒绝（计为 missing），手工重组的 run 目录不会静默跟随链接 |
+| `metrics/<dataset>/<reviewer>/<run-name>/` | 指标汇总、每条样本的匹配结果，以及 `eval_instances/` 下的逐样本评测分片（按轮次、裁判配置、结果文件与参考注释内容为键的裁判结果缓存；删除 `eval_instances/` 可强制重新采样） |
 
 先核对评审摘要中的样本数和状态，再解读指标；退出码 0 不代表所有样本成功。结果缺失、不可读取、JSON 无法解析或顶层不是对象时计入 `missing_instances` 并排除指标分母；可解析对象中的空意见仍参与评测，已保存的失败或非结构化输出也可能被视为零意见；应根据摘要状态和结果字段识别。裁判错误可能产生空匹配，应核对日志中的裁判模式和错误；模型用量和耗时汇总只统计评审阶段。
 
@@ -290,4 +289,4 @@ python -m pipeline run --stage eval --reviewer ocr \
 
 ### 仓库克隆在哪里？会重复克隆吗？
 
-默认缓存位置为 `repo/<owner__repo>/`，可通过 `--repo-dir` 修改。可用缓存会直接使用；缓存不可用或缺少所需提交时，程序可能重新下载快照或克隆仓库。Docker 评审在每个容器内准备仓库，无需宿主缓存。
+默认缓存位置为 `repo/<owner__repo>/`，可通过 `--repo-dir` 修改。可用缓存会直接使用；缓存不可用或缺少所需提交时，程序可能重新下载快照或克隆仓库。Docker 评审会在容器启动前把同一份宿主缓存预热一次（快照 tar + SHA256SUMS；快照未覆盖的仓库则准备宿主工作区），并以只读方式共享给容器；容器内仍会校验、解压并做 git 检查，任何检查不通过就回退容器内自行下载。传入 `--no-docker-repo-cache` 可保持每容器各自下载。缓存根同一时刻只归一个 run 使用：不要与并发运行的宿主评审或第二个 Docker run 共用。

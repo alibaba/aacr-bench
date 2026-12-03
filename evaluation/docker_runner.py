@@ -22,10 +22,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import config
-from repo_utils import log
+from repo_utils import RepoPreparer, log
 from schema import ReviewInstance, load_instances
 from reviewer_versions import VERSION_KEYS, REVIEWER_VERSION_KEYS, resolve_versions
 from docker_contract import read_json, read_json_value, validate_identity, validate_result, write_result, redact_payload
@@ -36,6 +36,7 @@ CONTAINER_TIMEOUT_SECONDS = 7200
 CONTAINER_PREPARATION_SECONDS = 1800
 CONTAINER_CLEANUP_SECONDS = 60
 NETWORK_MODE = "bridge"
+HEARTBEAT_INTERVAL_SECONDS = 300
 
 
 def _default_container_user() -> Optional[str]:
@@ -90,9 +91,13 @@ class DockerReviewConfig:
     limit: Optional[int] = None
     concurrency: int = 1
     timeout_minutes: int = 30
-    max_tools: int = 30
+    max_tools: int = 50
     ocr_command: str = "ocr"
     preview: bool = False
+    # Host-side repository cache root, shared read-only with containers.
+    # None disables the cache and keeps the container command and env
+    # unchanged.
+    repo_cache_root: Optional[Path] = None
     cpus: float = 1.0
     memory: str = "2g"
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -113,6 +118,13 @@ class DockerReviewConfig:
             preview=bool(args.preview),
             cpus=float(getattr(args, "cpus", 1.0)),
             memory=str(getattr(args, "memory", "2g")),
+            repo_cache_root=(
+                None
+                if getattr(args, "no_docker_repo_cache", False)
+                else Path(
+                    getattr(args, "repo_dir", config.DEFAULT_REPO_DIR)
+                ).expanduser().resolve()
+            ),
             versions=resolve_versions(config.ENV_FILE),
         )
 
@@ -358,6 +370,11 @@ def _add_common_env(
         "CODEX_SANDBOX_MODE": "danger-full-access",
         "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "900000",
     }
+    # Only forward the cache flag when the cache is on: a disabled run keeps
+    # the container command and env byte-identical to the pre-cache behavior,
+    # and the entrypoint treats a missing variable as disabled.
+    if config_value.repo_cache_root is not None:
+        values["AB_REPO_CACHE"] = "1"
     for key, value in values.items():
         child_env[key] = value
         if key not in names:
@@ -412,6 +429,12 @@ def build_run_command(
     ]
     command += ["--tmpfs", "/work/snapshots:rw,exec,size=8g,mode=1777"]
     command += ["-v", f"{pr_dir}:/work/pr:ro", "-v", f"{out_dir}:/work/out"]
+    if config_value.repo_cache_root is not None:
+        snapshots_dir = config.default_snapshot_archive_dir(config_value.repo_cache_root)
+        command += [
+            "-v", f"{config_value.repo_cache_root}:/work/repo-cache/repo:ro",
+            "-v", f"{snapshots_dir}:/work/repo-cache/snapshots:ro",
+        ]
     for name in env_names:
         command += ["-e", name]
     command.append(image_id)
@@ -477,7 +500,7 @@ def _copy_results(out_dir: Path, run_dir: Path, instance: ReviewInstance,
     validate_result(payload, instance.to_dict(), reviewer, preview)
     if reviewer == "claude":
         _map_diagnostic_paths(payload, out_dir, instance)
-    write_result(run_dir, filename, redact_payload(payload, secret_values), overwrite=True)
+    write_result(config.instance_dir(run_dir), filename, redact_payload(payload, secret_values), overwrite=True)
     return 1
 
 
@@ -637,7 +660,7 @@ def _copy_failed_result(
     if error_message:
         payload["review_error"] = error_message
     try:
-        write_result(run_dir, filename, redact_payload(payload, secret_values), overwrite=True)
+        write_result(config.instance_dir(run_dir), filename, redact_payload(payload, secret_values), overwrite=True)
     except (OSError, ValueError) as error:
         return False, 0, str(error)
     return True, findings, None
@@ -786,6 +809,8 @@ def _run_one(
         "duration_seconds": _elapsed(started), "result_files": copied,
         "findings": findings, "partial_result": partial_result, "partial_error": partial_error,
         "manifest": manifest, "error": None if status == "ok" else error_message,
+        "repo_cache": (manifest or {}).get("repo_cache"),
+        "materialization_source": (manifest or {}).get("materialization_source"),
         "attempt_dir": str(instance_root),
     }
 
@@ -818,12 +843,150 @@ def run_from_args(args: Any) -> int:
     return run_review_stage(instances, config.run_dir(benchmark, config_value.reviewer, config_value.run_id), config_value)
 
 
+def _start_heartbeat(
+    futures: Dict[Any, ReviewInstance], stop_event: threading.Event
+) -> None:
+    """Log a periodic Docker review progress line while containers run.
+
+    Long runs otherwise print nothing between two completions; one line every
+    five minutes keeps the run observable and distinguishes it from a hang.
+    The pending count covers every submitted instance that has not completed
+    yet (queued or in-flight).
+    """
+    total = len(futures)
+
+    def _beat() -> None:
+        started = time.monotonic()
+        while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
+            elapsed = int(time.monotonic() - started)
+            completed = sum(1 for future in futures if future.done())
+            pending = total - completed
+            log(
+                f"[docker] heartbeat: pending={pending} completed={completed} "
+                f"total={total} elapsed={elapsed}s"
+            )
+
+    thread = threading.Thread(target=_beat, name="aacr-docker-heartbeat", daemon=True)
+    thread.start()
+
+
+def _ensure_failure_result_file(
+    run_dir: Path,
+    config_value: DockerReviewConfig,
+    outcome: Dict[str, Any],
+    instance: ReviewInstance,
+) -> None:
+    """Write the empty-failure placeholder for one failed attempt (idempotent).
+
+    Streaming evaluation reads the canonical result file as soon as an
+    instance finishes, so the placeholder must exist before the completion
+    hook fires; the post-loop sweep keeps calling this for safety.
+    """
+    if outcome.get("status") == "ok":
+        return
+    partial_path = config.result_path(run_dir, instance.instance_id)
+    if outcome.get("partial_result") and partial_path.is_file() and not partial_path.is_symlink():
+        return
+    failure = instance.to_dict()
+    failure.pop("reference_comments", None)
+    failure.update({"reviewer": {"ocr":"ocr", "claude":"claude-code/code-review", "codex":"codex"}[config_value.reviewer],
+                    f"{config_value.reviewer}_exit_code": outcome.get("returncode") or -1,
+                    "status": "failed", "error": outcome.get("error", "review failed")})
+    if outcome.get("partial_error"):
+        failure["partial_result_error"] = outcome["partial_error"]
+    if config_value.reviewer == "ocr":
+        failure["review"] = {"comments": []}
+    else:
+        failure["review_output"] = []
+    write_result(config.instance_dir(run_dir), instance.safe_id + ".json", failure, overwrite=True)
+
+
+def _prewarm_repo_cache(
+    config_value: DockerReviewConfig,
+    instances: Sequence[ReviewInstance],
+) -> Dict[str, Any]:
+    """Prepare the host-side repository cache once for a Docker review run.
+
+    Containers consume the cache through read-only bind mounts: snapshot
+    tar archives plus SHA256SUMS, or a prepared worktree for repositories
+    the snapshot does not cover. Every failure here is non-fatal; affected
+    containers fall back to downloading on their own.
+    """
+    root = config_value.repo_cache_root
+    if root is None:
+        return {"disabled": True}
+    snapshots = config.default_snapshot_archive_dir(root)
+    section: Dict[str, Any] = {
+        "root": str(root),
+        "snapshots": str(snapshots),
+        "entries": {},
+    }
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        snapshots.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        log(
+            "WARNING: docker repo cache root is unusable "
+            f"({error}); containers will download their own snapshots"
+        )
+        config_value.repo_cache_root = None
+        return {"disabled": True, "error": str(error)}
+    try:
+        preparer = RepoPreparer(
+            repo_dir=root,
+            archive_dir=snapshots,
+            dataset_path=config_value.dataset,
+        )
+    except Exception as error:  # broad: env parsing may raise ValueError
+        log(
+            "WARNING: docker repo cache cannot initialize "
+            f"({error}); containers will download their own snapshots"
+        )
+        config_value.repo_cache_root = None
+        return {"disabled": True, "error": str(error)}
+    unique_repos: List[str] = []
+    seen: set[str] = set()
+    for instance in instances:
+        if instance.repo not in seen:
+            seen.add(instance.repo)
+            unique_repos.append(instance.repo)
+    for repo in unique_repos:
+        # Broad catch on purpose: the pre-warm contract is non-fatal, and the
+        # underlying helpers may raise RepoError, OSError, ValueError or
+        # subprocess.TimeoutExpired. KeyboardInterrupt is a BaseException and
+        # still propagates.
+        try:
+            archive = preparer.ensure_archive(repo)
+            if archive is not None:
+                section["entries"][repo] = "archive"
+                log(f"Repo cache ready (archive): {repo}")
+                continue
+            repo_instances = [item for item in instances if item.repo == repo]
+            for instance in repo_instances:
+                preparer.prepare(
+                    repo=repo,
+                    clone_url=instance.resolved_clone_url,
+                    base=instance.base_commit,
+                    target=instance.head_commit,
+                )
+            section["entries"][repo] = "worktree"
+            log(f"Repo cache ready (worktree): {repo}")
+        except Exception as error:
+            section["entries"][repo] = f"unavailable: {error}"
+            log(
+                f"WARNING: repo cache unavailable for {repo} ({error}); "
+                "its containers will download"
+            )
+    return section
+
+
 def run_review_stage(
     instances: List[ReviewInstance],
     results_dir: Path,
     config_value: DockerReviewConfig,
     base_summary: Optional[List[Dict[str, Any]]] = None,
     preflight_metadata: Optional[Dict[str, Any]] = None,
+    on_instance_reviewed: Optional[Callable[[str], None]] = None,
 ) -> int:
     """Complete the supplied review selection before returning to evaluation.
 
@@ -832,6 +995,9 @@ def run_review_stage(
     final summary and manifest describe the complete result set.
     ``preflight_metadata`` lets a retry validate Docker before archiving failed
     artifacts and reuse the same image identity for the review.
+    ``on_instance_reviewed`` fires on the main thread once per completed
+    instance, after its canonical result file (or the failed placeholder)
+    exists, so streaming evaluation can start immediately.
     """
     _validate_options(config_value)
     if not instances:
@@ -853,7 +1019,10 @@ def run_review_stage(
 
     metadata = preflight_metadata or preflight(config_value)
 
+    repo_cache = _prewarm_repo_cache(config_value, instances)
+
     run_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(run_dir).mkdir(parents=True, exist_ok=True)
     run_root = run_dir / "docker-logs"
     run_root.mkdir(parents=True, exist_ok=True)
 
@@ -868,6 +1037,7 @@ def run_review_stage(
     interrupted = False
     futures = {}
     completed = 0
+    heartbeat_stop = threading.Event()
     try:
         for instance in instances:
             future = executor.submit(
@@ -879,6 +1049,7 @@ def run_review_stage(
                 metadata["image_id"],
             )
             futures[future] = instance
+        _start_heartbeat(futures, heartbeat_stop)
         for future in as_completed(futures):
             instance = futures[future]
             try:
@@ -899,11 +1070,15 @@ def run_review_stage(
             duration = outcome.get("duration_seconds")
             duration_text = f"{duration}s" if duration is not None else "unknown"
             log(f"[docker] [{completed}/{len(futures)}] {instance.instance_id} {status} {detail} duration={duration_text}")
+            if on_instance_reviewed is not None:
+                _ensure_failure_result_file(run_dir, config_value, outcome, instance)
+                on_instance_reviewed(outcome["instance_id"])
 
     except KeyboardInterrupt:
         interrupted = True
         config_value.cancel_event.set()
     finally:
+        heartbeat_stop.set()
         executor.shutdown(wait=True, cancel_futures=interrupted)
     if interrupted:
         results = []
@@ -920,22 +1095,10 @@ def run_review_stage(
     for outcome in results:
         if outcome["status"] == "ok":
             continue
-        instance = by_id[outcome["instance_id"]]
-        partial_path = config.result_path(run_dir, instance.instance_id)
-        if outcome.get("partial_result") and partial_path.is_file() and not partial_path.is_symlink():
+        instance = by_id.get(outcome["instance_id"])
+        if instance is None:
             continue
-        failure = instance.to_dict()
-        failure.pop("reference_comments", None)
-        failure.update({"reviewer": {"ocr":"ocr", "claude":"claude-code/code-review", "codex":"codex"}[config_value.reviewer],
-                        f"{config_value.reviewer}_exit_code": outcome.get("returncode") or -1,
-                        "status": "failed", "error": outcome.get("error", "review failed")})
-        if outcome.get("partial_error"):
-            failure["partial_result_error"] = outcome["partial_error"]
-        if config_value.reviewer == "ocr":
-            failure["review"] = {"comments": []}
-        else:
-            failure["review_output"] = []
-        write_result(run_dir, instance.safe_id + ".json", failure, overwrite=True)
+        _ensure_failure_result_file(run_dir, config_value, outcome, instance)
     previous = {
         entry["instance_id"]: entry
         for entry in (base_summary or [])
@@ -972,6 +1135,7 @@ def run_review_stage(
         "base_instances": len(combined) - len(results),
         "limit": config_value.limit,
         "interrupted": interrupted,
+        "repo_cache": repo_cache,
         "counts": {
             status: sum(1 for item in combined if item.get("status", "failed") == status)
             for status in sorted({item.get("status", "failed") for item in combined})

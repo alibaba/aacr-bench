@@ -23,9 +23,12 @@ note（语义比对文本）映射：
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -60,6 +63,8 @@ from judge import (  # noqa: E402
     evaluate_comments,
     evaluate_file_level_semantics,
     print_llm_request_statistics,
+    run_on_judge_loop,
+    shutdown_judge_loop,
 )
 
 try:
@@ -186,8 +191,8 @@ def load_target_comments(
     results_dir: Path, reviewer: str, instance_id: str
 ) -> Optional[List[Dict[str, Any]]]:
     """按 instance_id 精确定位结果文件并构建待评测评论；缺文件返回 None。"""
-    path = config.result_path(results_dir, instance_id)
-    if not path.is_file():
+    path = config.find_result_file(results_dir, instance_id)
+    if path is None:
         return None
     try:
         with path.open("r", encoding="utf-8") as handle:
@@ -219,8 +224,8 @@ def _extract_usage_from_result(
                  reasoning tokens 不累加到 total（与 Claude 不可比，仅存档）。
     OCR:         duration_seconds, review.summary.{input_tokens, output_tokens}
     """
-    path = config.result_path(results_dir, instance_id)
-    if not path.is_file():
+    path = config.find_result_file(results_dir, instance_id)
+    if path is None:
         return None
     try:
         with path.open("r", encoding="utf-8") as handle:
@@ -346,6 +351,198 @@ def _compute_summary_deprecated(stats: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Per-instance evaluation shards: match and persist as soon as one review
+# finishes; final aggregation replays them in dataset order.
+# ---------------------------------------------------------------------------
+
+EVAL_INSTANCE_SCHEMA_VERSION = "eval_instance/v1"
+
+
+def _file_sha256(path: Path) -> Optional[str]:
+    """Hash one result file; unreadable or vanished files return None."""
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _shard_fingerprint(
+    results_dir: Path,
+    reviewer: str,
+    instance: ReviewInstance,
+    line_k: int,
+    use_deprecated_score: bool,
+) -> Dict[str, Any]:
+    """Identity of one shard: judge config plus both sides of the comparison.
+
+    Hashes the reference comments (the ground-truth side) as well as the
+    result file, so re-running evaluation against a different or edited
+    dataset invalidates the cached shards instead of silently replaying them.
+    """
+    reference = build_reference_comments(instance)
+    reference_bytes = json.dumps(
+        reference, ensure_ascii=False, sort_keys=True
+    ).encode("utf-8")
+    result_file = config.find_result_file(results_dir, instance.instance_id)
+    return {
+        "reviewer": reviewer,
+        "line_k": line_k,
+        "score_mode": "deprecated" if use_deprecated_score else "file_semantic",
+        "judge_use_mock": bool(USE_MOCK_LLM),
+        "judge_model": os.getenv(config.JUDGE_MODEL_VAR, ""),
+        "judge_base_url": os.getenv(config.JUDGE_BASE_URL_VAR, ""),
+        "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
+        "result_sha256": _file_sha256(result_file) if result_file else None,
+    }
+
+
+def _shard_path(output_dir: Path, round_index: int, instance_id: str) -> Path:
+    return (
+        Path(output_dir)
+        / "eval_instances"
+        / f"round_{round_index}"
+        / f"{config.safe_id(instance_id)}.json"
+    )
+
+
+def _load_cached_shard(
+    output_dir: Path,
+    round_index: int,
+    instance_id: str,
+    fingerprint: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Return a persisted shard when its fingerprint still matches, else None."""
+    path = _shard_path(output_dir, round_index, instance_id)
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("schema_version") != EVAL_INSTANCE_SCHEMA_VERSION:
+        return None
+    if payload.get("fingerprint") != fingerprint:
+        return None
+    shard = payload.get("shard")
+    if not isinstance(shard, dict) or shard.get("instance_id") != instance_id:
+        return None
+    if not shard.get("missing"):
+        required = ("cr_stats", "generated_count", "matched_generated_count", "usage", "entry")
+        if any(key not in shard for key in required):
+            return None
+    return shard
+
+
+def _persist_shard(
+    output_dir: Path,
+    round_index: int,
+    instance_id: str,
+    fingerprint: Dict[str, Any],
+    shard: Dict[str, Any],
+) -> None:
+    """Atomically persist one shard; persistence failures never break evaluation."""
+    path = _shard_path(output_dir, round_index, instance_id)
+    payload = {
+        "schema_version": EVAL_INSTANCE_SCHEMA_VERSION,
+        "round": round_index,
+        "instance_id": instance_id,
+        "fingerprint": fingerprint,
+        "shard": shard,
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = path.with_name(path.name + ".tmp")
+        with temp_path.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+        temp_path.replace(path)
+    except OSError:
+        pass
+
+
+async def evaluate_instance(
+    instance: ReviewInstance,
+    results_dir: Path,
+    reviewer: str,
+    line_k: int = 1,
+    use_deprecated_score: bool = False,
+) -> Dict[str, Any]:
+    """Evaluate one instance and return a self-contained aggregation shard.
+
+    The shard carries raw counters plus the entry serialized after the judge
+    wrote its match flags; aggregating shards in dataset order reproduces the
+    batch evaluation field by field.
+    """
+    generated = load_target_comments(results_dir, reviewer, instance.instance_id)
+    if generated is None:
+        return {"instance_id": instance.instance_id, "missing": True}
+
+    reference = build_reference_comments(instance)
+    generated_count = len([c for c in generated if isinstance(c, dict) and c.get("note")])
+
+    gen_match_records: List[Dict[str, Any]] = []
+    matched_generated_count = 0
+    if use_deprecated_score:
+        if reference:
+            await evaluate_comments(reference, generated, k=line_k)
+    else:
+        # 准确率分子由 judge 返回：命中了未被覆盖 GT 的生成评论数（重复命中不计）
+        _, matched_generated_count, gen_match_records = (
+            await evaluate_file_level_semantics(reference, generated)
+        )
+
+    cr_stats = compute_cr_statistics(reference, generated_count, matched_generated_count)
+    usage = _extract_usage_from_result(results_dir, reviewer, instance.instance_id)
+    entry: Dict[str, Any] = {
+        "instance_id": instance.instance_id,
+        "repo": instance.repo,
+        "comments": reference,
+    }
+    if not use_deprecated_score:
+        entry["generated_comments"] = gen_match_records
+    return {
+        "instance_id": instance.instance_id,
+        "missing": False,
+        "cr_stats": cr_stats,
+        "generated_count": generated_count,
+        "matched_generated_count": matched_generated_count,
+        "usage": usage,
+        "entry": entry,
+    }
+
+
+async def evaluate_instance_cached(
+    instance: ReviewInstance,
+    results_dir: Path,
+    reviewer: str,
+    output_dir: Path,
+    round_index: int = 1,
+    line_k: int = 1,
+    use_deprecated_score: bool = False,
+) -> Dict[str, Any]:
+    """Evaluate one instance with the shard cache: reuse on fingerprint match."""
+    fingerprint = _shard_fingerprint(
+        results_dir, reviewer, instance, line_k, use_deprecated_score
+    )
+    shard = _load_cached_shard(
+        output_dir, round_index, instance.instance_id, fingerprint
+    )
+    if shard is None:
+        shard = await evaluate_instance(
+            instance, results_dir, reviewer, line_k, use_deprecated_score
+        )
+        _persist_shard(
+            output_dir, round_index, instance.instance_id, fingerprint, shard
+        )
+    return shard
+
+
 async def evaluate(
     instances: List[ReviewInstance],
     results_dir: Path,
@@ -355,10 +552,14 @@ async def evaluate(
     limit: Optional[int] = None,
     round_label: str = "",
     use_deprecated_score: bool = False,
+    round_index: int = 1,
 ) -> Dict[str, Any]:
     """对某个评审器的结果目录计算评测指标，返回并落盘结果数据。
 
     round_label: 多轮评测时传入如 "_round_1" 用于区分文件名；单轮为空串。
+    round_index: Shard-cache round number (1-based). Streaming evaluation
+        pre-warms round 1 shards; aggregation here skips the judge calls
+        for shards whose fingerprints still match.
     use_deprecated_score: True 时使用旧逐条匹配指标体系（已弃用）；
         默认 False，使用文件级语义匹配指标体系（准确率/召回率/平衡分数）。
     """
@@ -387,31 +588,26 @@ async def evaluate(
     missing_ids: List[str] = []
 
     for instance in tqdm(candidate, desc=f"评估 {reviewer}", unit="inst"):
-        generated = load_target_comments(results_dir, reviewer, instance.instance_id)
-        if generated is None:
+        # Per-instance shards: streamed pre-warmed shards hit the cache here,
+        # the rest are computed inline. Accumulation stays in dataset order
+        # so float summation matches the batch evaluation bit for bit.
+        shard = await evaluate_instance_cached(
+            instance,
+            results_dir,
+            reviewer,
+            output_dir,
+            round_index=round_index,
+            line_k=line_k,
+            use_deprecated_score=use_deprecated_score,
+        )
+        if shard.get("missing"):
             missing_ids.append(instance.instance_id)
             continue
 
-        reference = build_reference_comments(instance)
-        generated_count = len([c for c in generated if isinstance(c, dict) and c.get("note")])
-
-        gen_match_records: List[Dict[str, Any]] = []
-        matched_generated_count = 0
-        if use_deprecated_score:
-            if reference:
-                await evaluate_comments(reference, generated, k=line_k)
-        else:
-            # 准确率分子由 judge 返回：命中了未被覆盖 GT 的生成评论数（重复命中不计）
-            _, matched_generated_count, gen_match_records = (
-                await evaluate_file_level_semantics(reference, generated)
-            )
-
-        cr_stats = compute_cr_statistics(
-            reference, generated_count, matched_generated_count
-        )
+        cr_stats = shard["cr_stats"]
         stats["evaluated_instances"] += 1
         stats["expected_notes"] += cr_stats["expected_notes"]
-        stats["generated_notes"] += generated_count
+        stats["generated_notes"] += shard["generated_count"]
         if use_deprecated_score:
             stats["matched_line_notes"] += cr_stats["line_match_count"]
             stats["matched_semantic_notes"] += cr_stats["semantic_match_count"]
@@ -419,23 +615,16 @@ async def evaluate(
             stats["matched_file_semantic_notes"] += cr_stats[
                 "file_semantic_match_count"
             ]
-            stats["matched_generated_notes"] += matched_generated_count
+            stats["matched_generated_notes"] += shard["matched_generated_count"]
 
         # 累计执行用时和 token 消耗
-        usage = _extract_usage_from_result(results_dir, reviewer, instance.instance_id)
+        usage = shard.get("usage")
         if usage:
             stats["total_duration_seconds"] += usage["duration_seconds"]
             stats["total_input_tokens"] += usage["input_tokens"]
             stats["total_output_tokens"] += usage["output_tokens"]
 
-        entry: Dict[str, Any] = {
-            "instance_id": instance.instance_id,
-            "repo": instance.repo,
-            "comments": reference,
-        }
-        if not use_deprecated_score:
-            entry["generated_comments"] = gen_match_records
-        eval_results.append(entry)
+        eval_results.append(shard["entry"])
 
     stats["missing_instances"] = len(missing_ids)
     if missing_ids:
@@ -471,6 +660,106 @@ async def evaluate(
         json.dump(result_data, handle, ensure_ascii=False, indent=2)
     print(f"\n评测结果已保存到: {out_path}")
     return result_data
+
+
+class StreamingEvaluator:
+    """Evaluate instances while their reviews are still running.
+
+    Review threads call on_instance_reviewed as each sample finishes; the
+    evaluator submits that instance's evaluate_instance_cached coroutine to
+    the persistent judge loop (never blocking the review thread) and the
+    shard is persisted immediately. The final evaluate() call in
+    run_eval_stage then hits these shards, skipping the corresponding judge
+    calls; the aggregated metrics are field-for-field identical to a plain
+    batch evaluation.
+    """
+
+    def __init__(
+        self,
+        instances: List[ReviewInstance],
+        results_dir: Path,
+        reviewer: str,
+        metrics_dir: Path,
+        line_k: int = 1,
+        limit: Optional[int] = None,
+        use_deprecated_score: bool = False,
+    ) -> None:
+        self._candidate = instances[:limit] if limit is not None else instances
+        self._by_id = {item.instance_id: item for item in self._candidate}
+        self._results_dir = Path(results_dir)
+        self._reviewer = reviewer
+        self._output_dir = Path(metrics_dir)
+        self._line_k = line_k
+        self._use_deprecated_score = use_deprecated_score
+        self._lock = threading.Lock()
+        self._submitted: set = set()
+        self._futures: List = []
+        self._cancelled = False
+
+    def on_instance_reviewed(self, instance_id: str) -> None:
+        """Submit-only completion hook: never blocks the review worker thread."""
+        with self._lock:
+            if self._cancelled or instance_id in self._submitted:
+                return
+            if instance_id not in self._by_id:
+                return
+            self._submitted.add(instance_id)
+            instance = self._by_id[instance_id]
+        future = run_on_judge_loop(
+            lambda instance=instance: evaluate_instance_cached(
+                instance,
+                self._results_dir,
+                self._reviewer,
+                self._output_dir,
+                round_index=1,
+                line_k=self._line_k,
+                use_deprecated_score=self._use_deprecated_score,
+            )
+        )
+        with self._lock:
+            if self._cancelled:
+                return
+            self._futures.append(future)
+
+    def cancel(self) -> None:
+        """Stop accepting new submissions.
+
+        In the current call topology the caller returns (and the process
+        exits) right after cancel(), so coroutines still in flight are
+        abandoned when the daemon judge thread dies; only shards already
+        persisted atomically remain valid for a later aggregation.
+        """
+        with self._lock:
+            self._cancelled = True
+
+    def wait(self) -> int:
+        """Wait for every submitted evaluation to finish; return failure count."""
+        with self._lock:
+            futures = list(self._futures)
+        total = len(futures)
+        print(f"流式评测: 排空 {total} 个在途的逐样本评测", flush=True)
+        errors = 0
+        completed = 0
+        last_report = time.monotonic()
+        for future in futures:
+            try:
+                future.result()
+            except Exception:  # noqa: BLE001 - aggregation recomputes failures
+                errors += 1
+            completed += 1
+            now = time.monotonic()
+            if total > 10 and now - last_report >= 60:
+                print(
+                    f"流式评测进度: {completed}/{total} 完成", flush=True
+                )
+                last_report = now
+        if errors:
+            logging.warning(
+                "[%s] 流式评测有 %d 条样本异常完成，聚合阶段将重新计算",
+                self._reviewer,
+                errors,
+            )
+        return errors
 
 
 def print_summary(reviewer: str, result_data: Dict[str, Any]) -> None:

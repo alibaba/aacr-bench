@@ -472,6 +472,20 @@ class RepoPreparer:
         log(f"Snapshot download failed for {repo}: {last_error}")
         return None
 
+    def ensure_archive(self, repo: str) -> Optional[Path]:
+        """Ensure the snapshot archive for one repository exists without extracting.
+
+        Host-side cache pre-warming for Docker review uses this so containers
+        receive a tar archive they can verify and extract themselves; the
+        in-container pipeline keeps using prepare() for its own cache levels.
+        """
+        archive = self._local_archive(repo)
+        if archive is not None:
+            return archive
+        if self._hf_ready():
+            return self._download_archive(repo)
+        return None
+
     def _github_ready(self) -> bool:
         with self._github_lock:
             if self._github_checked:
@@ -557,6 +571,7 @@ class RepoPreparer:
         if _repo_ok(repo_path):
             try:
                 _materialize(repo_path, base, target)
+                log(f"repository source: local ({repo})")
                 return repo_path
             except RepoError as error:
                 log(f"Cached repository is unusable ({error}); quarantining")
@@ -567,6 +582,7 @@ class RepoPreparer:
             try:
                 _extract_archive(archive, self.repo_dir, repo)
                 _materialize(repo_path, base, target)
+                log(f"repository source: archive ({repo})")
                 return repo_path
             except RepoError as error:
                 log(f"Cached snapshot is unusable ({error}); trying next source")
@@ -579,6 +595,7 @@ class RepoPreparer:
                 try:
                     _extract_archive(archive, self.repo_dir, repo)
                     _materialize(repo_path, base, target)
+                    log(f"repository source: hf snapshot ({repo})")
                     return repo_path
                 except RepoError as error:
                     log(f"Snapshot repository is unusable ({error}); trying GitHub")
@@ -593,6 +610,7 @@ class RepoPreparer:
                 )
             raise RepoError(f"GitHub unavailable for {repo}")
         self._partial_clone(repo, clone_url, base, target)
+        log(f"repository source: github ({repo})")
         return repo_path
 
 

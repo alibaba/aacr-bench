@@ -47,7 +47,7 @@ def run_ocr_review(
     timeout_minutes: int,
     preview: bool,
     ocr_command: str = "ocr",
-    max_tools: int = 30,
+    max_tools: int = 50,
 ) -> subprocess.CompletedProcess:
     command = [
         ocr_command,
@@ -83,7 +83,7 @@ def save_result(
     started_at: str,
     duration_seconds: float,
 ) -> Path:
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     out_path = config.result_path(results_dir, instance.instance_id)
 
     review_output: Any = review_process.stdout
@@ -121,7 +121,7 @@ def review_instance(
     timeout_minutes: int = 30,
     preview: bool = False,
     ocr_command: str = "ocr",
-    max_tools: int = 30,
+    max_tools: int = 50,
 ) -> Dict[str, Any]:
     """对单条样本执行 OCR 评审，返回状态摘要。"""
     log(f"=== [ocr] Processing {instance.instance_id} ===")

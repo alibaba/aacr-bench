@@ -2,7 +2,7 @@
 """codex 专用 stdio MCP server：把 code-review finding 增量落盘到 partial 文件。
 
 整体克隆自 `mcp_finding_server.py`（Claude 专用）的架构：env 绑定 instance +
-增量落盘 partial.json + atomic write + stdio transport。差异仅在 `report` 工具
+增量落盘 instances/<safe_instance_id>.partial.json + atomic write + stdio transport。差异仅在 `report` 工具
 的签名与 finding schema：
 
 - Claude 版：`report(file, summary, failure_scenario, line=None)`
@@ -30,6 +30,10 @@ from mcp.server.fastmcp import FastMCP
 RESULTS_DIR_ENV_VAR = "REVIEW_RESULTS_DIR"
 INSTANCE_ID_ENV_VAR = "REVIEW_INSTANCE_ID"
 
+# Per-instance artifacts subdirectory of the results dir.
+# Keep in sync with config.INSTANCE_DIR_NAME in the evaluation package.
+INSTANCE_DIR_NAME = "instances"
+
 # severity 枚举（非法值不报错，回退到默认 Minor 并提示，保持 server 高可用）
 SEVERITIES = {"Critical", "Major", "Minor", "Trivial", "Info"}
 DEFAULT_SEVERITY = "Minor"
@@ -46,6 +50,7 @@ def _resolve_results_dir() -> Path:
         )
     results_dir = Path(configured)
     results_dir.mkdir(parents=True, exist_ok=True)
+    (results_dir / INSTANCE_DIR_NAME).mkdir(parents=True, exist_ok=True)
     return results_dir
 
 
@@ -62,7 +67,7 @@ def _resolve_instance_id() -> str:
 def _partial_path_for(instance_id: str) -> Path:
     """Map an instance_id to its partial findings file path."""
     safe_id = instance_id.replace("/", "__")
-    return _resolve_results_dir() / f"{safe_id}.partial.json"
+    return _resolve_results_dir() / INSTANCE_DIR_NAME / f"{safe_id}.partial.json"
 
 
 def _load_existing_findings(partial_path: Path) -> List[Dict[str, Any]]:

@@ -18,6 +18,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 PR_DIR = Path(os.environ.get("AB_PR_DIR", "/work/pr"))
 OUT_DIR = Path(os.environ.get("AB_OUT", "/work/out"))
@@ -31,8 +32,14 @@ EVAL_DIR = Path(
 REPO_LINK = Path("/work/repo")
 DATASET_NAME = os.environ.get("AB_DATASET_NAME", "aacr_bench.jsonl")
 REVIEWER = os.environ.get("AB_REVIEWER", "ocr")
+# Per-instance artifacts subdirectory of the in-container results dir.
+# Kept as a file-local constant (like the MCP finding servers) to avoid
+# import coupling; keep in sync with config.INSTANCE_DIR_NAME.
+INSTANCE_DIR_NAME = "instances"
+REPO_CACHE_DIR = Path("/work/repo-cache")
 sys.path.insert(0, str(EVAL_DIR))
 from docker_contract import read_json, validate_result, write_result, redact_payload
+from repo_utils import ARCHIVE_SUFFIX, SHA256SUMS_NAME, local_repo_path, parse_sha256sums_text
 
 
 def utc_now() -> str:
@@ -129,6 +136,73 @@ def materialization_source(output: str) -> str:
     if "repository source: github" in text:
         return "github"
     return "unknown"
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def stage_repo_cache(instance: dict) -> Optional[str]:
+    """Copy host-cached repository bytes into this container's writable areas.
+
+    Prefers a cached worktree; otherwise copies the snapshot tar archive and
+    its SHA256SUMS entry so the in-container RepoPreparer validates, extracts
+    and git-checks them. Worktree copies go through a staging directory and
+    an atomic rename, so an interrupted copy never leaves a half-built target
+    behind. Any miss, checksum mismatch or copy error leaves the targets
+    untouched (partial staging bytes stay under a scratch directory the
+    preparation chain never reads) and the in-container chain downloads on
+    its own.
+    """
+    if os.environ.get("AB_REPO_CACHE") != "1":
+        return None
+    repo = instance.get("repo")
+    if not isinstance(repo, str) or repo.count("/") != 1:
+        return "miss"
+    try:
+        cached_repo = REPO_CACHE_DIR / "repo" / repo.replace("/", "__")
+        if (cached_repo / ".git" / "HEAD").is_file():
+            destination = local_repo_path(WORK_DIR / "repo-runtime", repo)
+            if destination.exists():
+                return "miss"
+            staging_root = WORK_DIR / "repo-runtime" / ".staging"
+            staging_root.mkdir(parents=True, exist_ok=True)
+            staging = staging_root / f"{repo.replace('/', '__')}-{os.getpid()}"
+            if staging.exists():
+                return "miss"
+            shutil.copytree(cached_repo, staging, symlinks=True)
+            os.rename(staging, destination)
+            return "worktree"
+        archive_name = repo.replace("/", "__") + ARCHIVE_SUFFIX
+        cached_tar = REPO_CACHE_DIR / "snapshots" / "repos" / archive_name
+        cached_sums = REPO_CACHE_DIR / "snapshots" / "repos" / SHA256SUMS_NAME
+        if cached_tar.is_file() and cached_sums.is_file():
+            expected = parse_sha256sums_text(
+                cached_sums.read_text(encoding="utf-8")
+            ).get(archive_name)
+            if not expected or _file_sha256(cached_tar) != expected:
+                print(
+                    f"[repo-cache] checksum mismatch for {archive_name}; "
+                    "falling back to in-container download",
+                    flush=True,
+                )
+                return "miss"
+            target_dir = WORK_DIR / "snapshots" / "repos"
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(cached_tar, target_dir / archive_name)
+            shutil.copyfile(cached_sums, target_dir / SHA256SUMS_NAME)
+            return "archive"
+        return "miss"
+    except (OSError, ValueError) as error:
+        print(
+            f"[repo-cache] unusable ({error}); falling back to in-container download",
+            flush=True,
+        )
+        return "miss"
 
 
 MAX_DIAGNOSTIC_BYTES = 256 * 1024 * 1024
@@ -258,15 +332,15 @@ def capture_claude_diagnostics(manifest: dict, secret_values, preview: bool = Fa
     safe_id = instance_id.replace("/", "__")
     source = WORK_DIR / "results-runtime"
     candidates = (
-        (Path(safe_id + ".claude_stream.jsonl"), True),
-        (Path(safe_id + ".claude_stderr.log"), True),
-        (Path(".collector") / (safe_id + ".hook.jsonl"), True),
-        (Path(".collector") / (safe_id + ".hook.meta.json"), True),
-        (Path(".collector") / "collector_errors.jsonl", False),
+        (Path(INSTANCE_DIR_NAME) / (safe_id + ".claude_stream.jsonl"), Path("diagnostics") / (safe_id + ".claude_stream.jsonl"), True),
+        (Path(INSTANCE_DIR_NAME) / (safe_id + ".claude_stderr.log"), Path("diagnostics") / (safe_id + ".claude_stderr.log"), True),
+        (Path(".collector") / (safe_id + ".hook.jsonl"), Path("diagnostics") / Path(".collector") / (safe_id + ".hook.jsonl"), True),
+        (Path(".collector") / (safe_id + ".hook.meta.json"), Path("diagnostics") / Path(".collector") / (safe_id + ".hook.meta.json"), True),
+        (Path(".collector") / "collector_errors.jsonl", Path("diagnostics") / Path(".collector") / "collector_errors.jsonl", False),
     )
     hook_status = None
     try:
-        result = read_json(source / (safe_id + ".json"))
+        result = read_json(source / INSTANCE_DIR_NAME / (safe_id + ".json"))
         channel_status = result.get("channel_status")
         hook_status = channel_status.get("report_findings") if isinstance(channel_status, dict) else None
     except (OSError, ValueError):
@@ -276,8 +350,7 @@ def capture_claude_diagnostics(manifest: dict, secret_values, preview: bool = Fa
     try:
         source_fd = os.open(source, root_flags)
         output_fd = os.open(OUT_DIR, getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
-        for relative, required in candidates:
-            exported = Path("diagnostics") / relative
+        for relative, exported, required in candidates:
             try:
                 text = _read_diagnostic_text(source_fd, relative)
                 text = redact_diagnostic_text(text, secret_values)
@@ -357,8 +430,11 @@ def main() -> int:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         repo_dir = WORK_DIR / "repo-runtime"
         results_dir = WORK_DIR / "results-runtime"
-        for path in (repo_dir, results_dir, WORK_DIR / "snapshots" / "repos"):
+        for path in (repo_dir, results_dir, results_dir / INSTANCE_DIR_NAME, WORK_DIR / "snapshots" / "repos"):
             path.mkdir(parents=True, exist_ok=True)
+
+        staged_repo_cache = stage_repo_cache(instance)
+        manifest["repo_cache"] = staged_repo_cache
 
         dataset_path = PR_DIR / DATASET_NAME
         if not dataset_path.is_file():
@@ -368,7 +444,7 @@ def main() -> int:
 
         run_id = os.environ.get("AB_RUN_ID", "docker")
         ocr_command = os.environ.get("AB_OCR_COMMAND", "ocr")
-        max_tools = os.environ.get("AB_MAX_TOOLS", "30")
+        max_tools = os.environ.get("AB_MAX_TOOLS", "50")
         timeout_minutes = os.environ.get("AB_TIMEOUT_MINUTES", "30")
 
         command = [
@@ -436,7 +512,7 @@ def main() -> int:
         out_results = OUT_DIR / "results"
         exported_directory(out_results)
         filename = instance["instance_id"].replace("/", "__") + ".json"
-        result_path = results_dir / filename
+        result_path = results_dir / INSTANCE_DIR_NAME / filename
         preview = os.environ.get("AB_PREVIEW", "0") == "1"
         if result_path.exists() or result_path.is_symlink():
             payload = read_json(result_path)
@@ -472,7 +548,7 @@ def main() -> int:
                 exported_directory(failed_dir)
                 safe_id = manifest.get("instance_id", "").replace("/", "__")
                 for suffix in (".json", ".partial.json"):
-                    source = runtime_results / (safe_id + suffix)
+                    source = runtime_results / INSTANCE_DIR_NAME / (safe_id + suffix)
                     if source.is_file() and not source.is_symlink():
                         try:
                             payload = read_json(source)

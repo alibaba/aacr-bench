@@ -294,10 +294,15 @@ def run_codex_review(
         )
     except subprocess.TimeoutExpired as timeout_error:
         log(f"TIMEOUT: codex process exceeded {process_timeout}s — treating as failed")
+        # TimeoutExpired carries bytes stdout even with text=True; decode it
+        # like the Claude reviewer does so downstream regex checks keep working.
+        stdout_value = timeout_error.stdout or ""
+        if isinstance(stdout_value, bytes):
+            stdout_value = stdout_value.decode("utf-8", errors="replace")
         return subprocess.CompletedProcess(
             args=command,
             returncode=-1,
-            stdout=timeout_error.stdout or "",
+            stdout=stdout_value,
             stderr=f"Process timed out after {process_timeout} seconds",
         )
 
@@ -576,7 +581,7 @@ def save_result(
     当 review 委派给 subagent 时 turn.completed.usage 为全 0，此时回退到
     CODEX_HOME 下 review subagent 的 session rollout 文件提取真实用量。
     """
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     out_path = config.result_path(results_dir, instance.instance_id)
     raw_stdout = review_process.stdout or ""
 
@@ -719,7 +724,7 @@ def review_instance(
         }
 
     # 清理上一次运行可能残留的 partial 文件
-    results_dir.mkdir(parents=True, exist_ok=True)
+    config.instance_dir(results_dir).mkdir(parents=True, exist_ok=True)
     stale_partial = config.partial_path(results_dir, instance.instance_id).resolve()
     if stale_partial.exists():
         stale_partial.unlink()

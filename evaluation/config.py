@@ -174,6 +174,10 @@ def metrics_run_dir(benchmark_name: str, reviewer: str, run_id: str) -> Path:
 # 评审结果文件命名规则：<safe_id>.json，safe_id = instance_id.replace("/", "__")
 RESULT_FILE_SUFFIX = ".json"
 PARTIAL_FILE_SUFFIX = ".partial.json"
+# Per-instance artifacts (result files, partial files, Claude sidecar logs)
+# live in this subdirectory of a run directory; run-level files such as
+# summary_<reviewer>.json stay in the run directory root.
+INSTANCE_DIR_NAME = "instances"
 
 # OCR 评审器所需环境变量
 OCR_URL_VAR = "OCR_LLM_URL"
@@ -261,12 +265,38 @@ def safe_id(instance_id: str) -> str:
     return instance_id.replace("/", "__")
 
 
+def instance_dir(results_dir: Path) -> Path:
+    """Directory holding all per-instance artifacts of a run."""
+    return Path(results_dir) / INSTANCE_DIR_NAME
+
+
 def result_path(results_dir: Path, instance_id: str) -> Path:
-    return Path(results_dir) / f"{safe_id(instance_id)}{RESULT_FILE_SUFFIX}"
+    return instance_dir(results_dir) / f"{safe_id(instance_id)}{RESULT_FILE_SUFFIX}"
 
 
 def partial_path(results_dir: Path, instance_id: str) -> Path:
-    return Path(results_dir) / f"{safe_id(instance_id)}{PARTIAL_FILE_SUFFIX}"
+    return instance_dir(results_dir) / f"{safe_id(instance_id)}{PARTIAL_FILE_SUFFIX}"
+
+
+def find_instance_file(results_dir: Path, filename: str) -> Optional[Path]:
+    """Resolve a per-instance file, preferring the instances/ subdirectory.
+
+    Falls back to the legacy flat layout so run directories written by older
+    versions stay readable. Symlinks are rejected, mirroring the retry
+    archiver's safety rules.
+    """
+    for candidate in (instance_dir(results_dir) / filename, Path(results_dir) / filename):
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
+    return None
+
+
+def find_result_file(results_dir: Path, instance_id: str) -> Optional[Path]:
+    return find_instance_file(results_dir, f"{safe_id(instance_id)}{RESULT_FILE_SUFFIX}")
+
+
+def find_partial_file(results_dir: Path, instance_id: str) -> Optional[Path]:
+    return find_instance_file(results_dir, f"{safe_id(instance_id)}{PARTIAL_FILE_SUFFIX}")
 
 
 def collector_dir(results_dir: Path) -> Path:

@@ -12,7 +12,7 @@ Solution:
   every finding it discovers. Each call atomically appends one structured
   finding to a per-instance partial file:
 
-      <REVIEW_RESULTS_DIR>/<safe_instance_id>.partial.json
+      <REVIEW_RESULTS_DIR>/instances/<safe_instance_id>.partial.json
 
   where safe_instance_id = instance_id.replace("/", "__").
 
@@ -42,6 +42,10 @@ from mcp.server.fastmcp import FastMCP
 RESULTS_DIR_ENV_VAR = "REVIEW_RESULTS_DIR"
 INSTANCE_ID_ENV_VAR = "REVIEW_INSTANCE_ID"
 
+# Per-instance artifacts subdirectory of the results dir.
+# Keep in sync with config.INSTANCE_DIR_NAME in the evaluation package.
+INSTANCE_DIR_NAME = "instances"
+
 mcp = FastMCP("findings")
 
 
@@ -54,6 +58,7 @@ def _resolve_results_dir() -> Path:
         )
     results_dir = Path(configured)
     results_dir.mkdir(parents=True, exist_ok=True)
+    (results_dir / INSTANCE_DIR_NAME).mkdir(parents=True, exist_ok=True)
     return results_dir
 
 
@@ -70,7 +75,7 @@ def _resolve_instance_id() -> str:
 def _partial_path_for(instance_id: str) -> Path:
     """Map an instance_id to its partial findings file path."""
     safe_id = instance_id.replace("/", "__")
-    return _resolve_results_dir() / f"{safe_id}.partial.json"
+    return _resolve_results_dir() / INSTANCE_DIR_NAME / f"{safe_id}.partial.json"
 
 
 def _load_existing_findings(partial_path: Path) -> List[Dict[str, Any]]:

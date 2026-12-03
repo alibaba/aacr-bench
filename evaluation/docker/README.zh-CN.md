@@ -51,6 +51,8 @@ python docker/build_image.py --image aacr-review:latest \
 
 每个容器自行准备仓库，先尝试下载 Hugging Face 快照，不可用时再从 GitHub 获取。容器需要能访问这些来源和评审模型端点，宿主无需准备仓库缓存或归档。
 
+容器启动前，宿主会先把仓库缓存预热一次（`--repo-dir` 及其兄弟 `snapshots/` 目录）：为本 run 需要的每个仓库准备快照 tar 包与 `SHA256SUMS`，快照未覆盖的仓库则准备宿主工作区。两个目录以只读方式挂载进每个容器的 `/work/repo-cache`；容器把 tar 包与校验和复制进自己的可写区、校验 sha256，再由既有的仓库准备链路校验、解压并做 git 检查；已准备的工作区经 staging 目录复制后原子改名到位，中断的复制不会留下半成品目标。任何缺失、校验不匹配或复制错误都会经由既有的抽取/检出失败路径回退到容器内自行下载，缓存损坏、缺失或复制到一半都不会使样本失败。传入 `--no-docker-repo-cache` 可禁用缓存（此时容器命令与环境与本特性引入之前完全一致）。缓存根同一时刻只归一个 run 使用：不要与并发运行的宿主评审或第二个 Docker run 共用。run manifest 记录每个仓库的预热结果；每样本 summary 条目带 `repo_cache`（`worktree`/`archive`/`miss`，禁用时为 `null`）与 `materialization_source`（`local`/`archive`/`hf`/`github`）。
+
 ## 运行
 
 预览仓库准备，不调用模型：
@@ -75,7 +77,7 @@ python -m pipeline run --docker --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-baseline
 ```
 
-默认 `--stage all` 会等全部评审任务结束后，再评测选中的样本。评审失败时，失败前已经生成的意见仍会保留并进入评测。取消或致命运行错误会停止流水线。Docker `--preview` 会跳过评测。
+默认 `--stage all` 下，每条样本评审完成即开始匹配；全部评审任务结束后在宿主汇总最终指标，与整批评价结果一致。评审失败时，失败前已经生成的意见仍会保留并进入评测。取消或致命运行错误会停止流水线。Docker `--preview` 会跳过评测。
 
 只重试已有 run 中的失败样本时，在相同 `--run-id` 上增加 `--retry`：
 
@@ -90,6 +92,12 @@ python -m pipeline run --docker --stage review --reviewer ocr \
 
 ```text
 [14:32:10] [docker] [37/151] owner__repo@abc123 ok findings=6 duration=412.8s
+```
+
+容器运行期间，每五分钟输出一行心跳日志，避免两次完成之间长时间无输出（pending 为尚未完成的实例数，含排队与运行中）：
+
+```text
+[14:37:10] [docker] heartbeat: pending=114 completed=37 total=151 elapsed=300s
 ```
 
 只评测已有结果、不重试时，不带 `--docker`：
@@ -111,7 +119,7 @@ python -m pipeline run --stage eval --reviewer ocr \
 | `--retry` | 关闭。归档并只重跑已有 `--run-id` 中的失败样本，保留成功结果。 |
 | `--concurrency` | 同时运行 1 个 PR 容器。 |
 | `--cpus` / `--memory` | 每个容器 1 CPU / 2g；并发容器的内存上限总和不得超过 Docker 服务内存的 50%。 |
-| `--timeout-minutes` | 评审器超时默认 30 分钟。容器运行时限会自动计入仓库准备、评审器额外时间和结束清理的余量，至少两小时。 |
+| `--timeout-minutes` | 每个实例的评审器超时，默认 30 分钟。容器整体运行时限会在此值之上自动叠加仓库准备、评审器收尾宽限与结束清理的余量，且下限为两小时，因此调大该值不会被容器时限截断。 |
 | `--ocr-command` / `--max-tools` | 镜像内的 OCR 可执行文件，以及每文件工具调用上限。 |
 
 容器以非 root 用户运行，根文件系统只读，并限制 CPU、内存、进程数和可写临时目录的容量。Codex 在容器内不使用自身沙箱，Docker 的限制仍然生效。自定义镜像必须设置非 root `USER`，且不能声明 `VOLUME`。
@@ -125,7 +133,7 @@ results/<dataset>/<reviewer>/<run-id>/
 metrics/<dataset>/<reviewer>/<run-id>/
 ```
 
-结果目录中包含单 PR JSON、`summary_<reviewer>.json` 和 `docker_run.json`。日志、容器 ID 和运行信息保存在其中的 `docker-logs/` 子目录。使用 `--results-dir` 时，日志写入 `<results-dir>/docker-logs/`。
+结果目录中：单 PR JSON 文件在 `instances/` 子目录，`summary_<reviewer>.json` 与 `docker_run.json` 在根目录。日志、容器 ID 和运行信息保存在其中的 `docker-logs/` 子目录。旧版本创建的 run 目录单 PR 文件平铺；重试与评测会先查 `instances/`、再回退旧平铺位置。使用 `--results-dir` 时，日志写入 `<results-dir>/docker-logs/`。
 
 评审失败时仍可能已经生成部分意见。运行器会把容器内的 `failed-results/<sample>.json` 复制为正式结果文件，写入 `review_status: failed`（有错误时同时写 `review_error`），并保留这些意见参与评测。如果 Claude Code 或 Codex 只留下 MCP `.partial.json`，运行器会用该列表构造结果。无法安全解析的单条意见会被丢弃，避免中断评测。完全没有结果的失败样本写成空意见。`--retry` 会先把失败结果文件、partial 文件和 attempt 目录归档到 `retry-archive/<timestamp>/`，再重新运行。
 

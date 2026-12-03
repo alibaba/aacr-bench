@@ -51,7 +51,7 @@ This directory contains the data converter and code review evaluation program. T
 
 Before review, the program uses a local repository or cached archive when available; otherwise it downloads a Hugging Face repository snapshot, then clones the repository from GitHub if the snapshot is unavailable. The cache directory must not point to a repository used for development or a shared read-only directory.
 
-`--docker` changes only the review stage; evaluation always runs on the host. `--stage review` stops after review, `--stage eval` evaluates existing results on the host and cannot be combined with `--docker` unless `--retry` is set, and the default `--stage all` waits for all selected review tasks to finish before evaluating the selected samples on the host. Docker failed reviews keep structured partial findings, including MCP partial-only results. With `--retry`, failed samples are archived and rerun, and evaluation starts only when all selected samples succeed; remaining failures exit non-zero without evaluation. Cancellation or a fatal runner error stops the pipeline.
+`--docker` changes only the review stage; evaluation always runs on the host. `--stage review` stops after review, `--stage eval` evaluates existing results on the host and cannot be combined with `--docker` unless `--retry` is set, and the default `--stage all` starts matching each sample as soon as its review finishes (persisted under the metrics directory's `eval_instances/`), then aggregates the final metrics on the host once every selected review task is done; results are identical to a full batch evaluation. Docker failed reviews keep structured partial findings, including MCP partial-only results. With `--retry`, failed samples are archived and rerun, and evaluation starts only when all selected samples succeed; remaining failures exit non-zero without evaluation. Cancellation or a fatal runner error stops the pipeline.
 
 Default scoring matches generated comments against references in the same file and computes Precision, Recall, and Balanced Score. A generated comment counts toward the precision numerator only if it matches at least one previously unmatched reference. See [metric definitions](../docs/metrics.md) and the [project README](../README.md) for dataset background.
 
@@ -134,14 +134,14 @@ If `CODEX_MODEL` is omitted, Codex uses its default model. Without `CODEX_HOME_B
 | `--docker` | Off | Run review generation in Docker containers and save results on the host; metric evaluation still runs on the host; invalid with `--stage eval` unless `--retry` is set |
 | `--retry` | Off | Retry failed samples from an existing `--run-id`; archive failed logs and keep successful results; evaluation runs only when all selected samples succeed |
 | `--run-id` | Generated for review | Run name; evaluation-only commands using default output directories need an existing run name |
-| `--limit` | All | First N JSONL samples; use a positive integer |
+| `--limit` | All | First N JSONL samples; must be a positive integer |
 | `--concurrency` | `1` | Concurrent repository groups on the host (serial within each repository), or PR containers with `--docker` |
 | `--timeout-minutes` | `30` | Review timeout per sample, in minutes |
-| `--eval-rounds` | `1` | Judge-evaluation rounds; use a positive integer |
-| `--repo-dir` | `repo/` | Program-managed repository cache for host review; unused in Docker mode |
+| `--eval-rounds` | `1` | Judge-evaluation rounds; must be a positive integer |
+| `--repo-dir` | `repo/` | Program-managed repository cache for host review; in Docker mode this directory and its sibling `snapshots/` are the host-side cache root, pre-warmed and shared with containers read-only |
 | `--results-dir` | Automatic | Write review results and metrics directly to the given directory instead of a named run directory |
 | `--ocr-command` | `ocr` | OCR command on PATH or absolute binary path; paths used in Docker mode must exist inside the image |
-| `--max-tools` | `30` | Per-file tool limit passed to OCR; accepted range is determined by OCR |
+| `--max-tools` | `50` | Per-file tool limit passed to OCR; OCR enforces a minimum of 50 |
 | `--preview` | Off | Check repositories and diffs without review-model calls; use with `--stage review`. Docker preview skips evaluation automatically |
 | `--use-deprecated-score` | Off | Legacy per-comment semantic and line scoring |
 | `--line-k` | `1` | Line tolerance for legacy scoring only |
@@ -245,7 +245,7 @@ python -m pipeline run --stage eval --reviewer ocr \
   --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id v2-review
 ```
 
-Use the same data file and order, reviewer, sample limit, and run name in both commands. Use a new name for a new review experiment; using the same name again can overwrite existing results. Use a name that begins and ends with a letter or digit, with periods, underscores, or hyphens inside, such as `v2-review`. For evaluation, use the directory name shown in the review log.
+Use the same data file and order, reviewer, sample limit, and run name in both commands. Use a new name for a new review experiment; using the same name again can overwrite existing results (the pipeline prints a warning when the run directory already exists). Use a name that begins and ends with a letter or digit, with periods, underscores, or hyphens inside, such as `v2-review`. For evaluation, use the directory name shown in the review log.
 
 ### Concurrency and Repeated Evaluation
 
@@ -259,7 +259,7 @@ python -m pipeline run --stage eval --reviewer ocr \
   --limit 2 --run-id v2-review --eval-rounds 1
 ```
 
-Each command uses the saved review results. Preserve the previous metrics file before comparing evaluations.
+Each command uses the saved review results. Re-running evaluation reuses the persisted judge shards when the judge configuration and result files are unchanged (with `--eval-rounds > 1`, each cached round is replayed instead of being re-sampled); delete the run's `metrics/.../eval_instances/` directory to force fresh judge sampling. Preserve the previous metrics file before comparing evaluations.
 
 ### Inspect Results
 
@@ -267,8 +267,8 @@ Each command uses the saved review results. Preserve the previous metrics file b
 
 | Location | Contents |
 | --- | --- |
-| `results/<dataset>/<reviewer>/<run-name>/` | Review results for each sample and `summary_<reviewer>.json` |
-| `metrics/<dataset>/<reviewer>/<run-name>/` | Metric summary and matches for each sample |
+| `results/<dataset>/<reviewer>/<run-name>/` | Per-sample review results under `instances/` plus `summary_<reviewer>.json` at the root; run directories from older versions keep per-sample files flat and remain readable. Symlinked result files are rejected (counted as missing) so a manually reconstructed run directory cannot silently follow links |
+| `metrics/<dataset>/<reviewer>/<run-name>/` | Metric summary, per-sample matches, and per-sample evaluation shards under `eval_instances/` (judge result cache keyed by round, judge configuration, result-file and reference-comment content; delete `eval_instances/` to force fresh judge sampling) |
 
 Check the sample count and statuses in the review summary before interpreting metrics; exit code 0 does not establish that all samples succeeded. Missing or unreadable files, malformed JSON, and non-object results count toward `missing_instances` and are excluded from denominators; empty comments in a parsed object are still evaluated. Saved failures or unstructured responses may also be treated as zero comments; inspect their status and result fields. Judge errors can produce empty matches, so check the logged mode and errors. Model usage and duration summaries cover the review stage only.
 
@@ -290,4 +290,4 @@ Check the logged judge mode and the `JUDGE_API_KEY`, `JUDGE_MODEL`, and service 
 
 ### Where are repositories cloned? Will they be cloned again?
 
-The default cache is `repo/<owner__repo>/`, configurable with `--repo-dir`. Usable caches are reused. An unusable cache or missing required commit can cause another snapshot download or clone. Docker review prepares the repository in each container and does not require a host cache.
+The default cache is `repo/<owner__repo>/`, configurable with `--repo-dir`. Usable caches are reused. An unusable cache or missing required commit can cause another snapshot download or clone. Docker review pre-warms the same host cache once before containers start (snapshot tar plus SHA256SUMS, or a prepared worktree for repositories the snapshot does not cover) and shares it with containers read-only; each container still verifies, extracts and git-checks the cached bytes and falls back to its own download when a check fails. Pass `--no-docker-repo-cache` to keep every container downloading on its own. The cache root belongs to one run at a time: do not share it with a concurrently running host review or a second Docker run.
