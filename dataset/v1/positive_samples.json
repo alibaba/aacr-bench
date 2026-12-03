@@ -3284,17 +3284,6 @@
         "context": "File Level"
       },
       {
-        "is_ai_comment": true,
-        "note": "Bug: `request.path` in aiohttp excludes the query string. So `request.path.lower().endswith(IMG_EXTENSIONS)` will be false for URLs like `/image.jpg?v=123` (common cache-busting pattern), meaning no Cache-Control header will be set. Your unit test `test_query_strings_ignored` would fail against this implementation. Consider using `request.path` (already no query) but ensure the request is constructed correctly, or explicitly parse `request.rel_url.path` / `request.raw_path` depending on intended behavior. If you want to ignore query strings while handling real requests, keep `request.path` and adjust tests; if you want to handle raw URLs with `?` included, use `request.raw_path` and split on `?`.",
-        "path": "server.py",
-        "side": "right",
-        "source_model": "GPT-5.2",
-        "from_line": 59,
-        "to_line": 59,
-        "category": "Code Defect",
-        "context": "File Level"
-      },
-      {
         "is_ai_comment": false,
         "note": "The reviewer suggests modifying the image cache handling condition to exclude 304 responses by adding `and response.status != 304` to the IMG_EXTENSIONS check, rather than using a nested conditional for 304 status handling.",
         "path": "server.py",
