@@ -5463,17 +5463,6 @@
     "target_commit": "2d06022b78536bd22a0fd83f38804f39aa34cce8",
     "comments": [
       {
-        "category": "Code Defect",
-        "context": "File Level",
-        "from_line": 45,
-        "is_ai_comment": true,
-        "note": "The `iframeSrc` is computed by calling `generateIframeSrc()` during render, but this function is only called once at component initialization. When `visibleAvatar` or `locale` state changes via the Checkbox or Select components, the `iframeSrc` variable won't be recalculated, so the displayed iframe code won't reflect the user's selected options. The `text` template will always show the initial iframe src.\n\n**Suggestion**: Move the `generateIframeSrc` logic inside the component body to recalculate on every render, or use `useMemo` to memoize the computed value based on state dependencies:\n\n```typescript\nconst iframeSrc = useMemo(() => {\n  let src = `${location.origin}/chat/share?shared_id=${token}&from=${form}&auth=${beta}`;\n  if (visibleAvatar) {\n    src += '&visible_avatar=1';\n  }\n  if (locale) {\n    src += `&locale=${locale}`;\n  }\n  return src;\n}, [token, form, beta, visibleAvatar, locale]);\n```\n\n```suggestion\n  const iframeSrc = useMemo(() => {\n    let src = `${location.origin}/chat/share?shared_id=${token}&from=${form}&auth=${beta}`;\n    if (visibleAvatar) {\n      src += '&visible_avatar=1';\n    }\n    if (locale) {\n      src += `&locale=${locale}`;\n    }\n    return src;\n  }, [token, form, beta, visibleAvatar, locale]);\n```",
-        "path": "web/src/components/api-service/embed-modal/index.tsx",
-        "side": "right",
-        "source_model": "GLM-4.7",
-        "to_line": 56
-      },
-      {
         "category": "Performance",
         "context": "File Level",
         "from_line": 56,
