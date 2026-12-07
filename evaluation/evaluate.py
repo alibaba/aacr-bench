@@ -356,7 +356,7 @@ def _compute_summary_deprecated(stats: Dict[str, Any]) -> Dict[str, Any]:
 # finishes; final aggregation replays them in dataset order.
 # ---------------------------------------------------------------------------
 
-EVAL_INSTANCE_SCHEMA_VERSION = "eval_instance/v1"
+EVAL_INSTANCE_SCHEMA_VERSION = "eval_instance/v2"
 
 
 def _file_sha256(path: Path) -> Optional[str]:
@@ -396,6 +396,8 @@ def _shard_fingerprint(
         "judge_use_mock": bool(USE_MOCK_LLM),
         "judge_model": os.getenv(config.JUDGE_MODEL_VAR, ""),
         "judge_base_url": os.getenv(config.JUDGE_BASE_URL_VAR, ""),
+        "judge_structured": os.getenv(config.JUDGE_STRUCTURED_VAR, "").lower() == "true",
+        "judge_reasoning_effort": os.getenv(config.JUDGE_REASONING_EFFORT_VAR, ""),
         "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
         "result_sha256": _file_sha256(result_file) if result_file else None,
     }
