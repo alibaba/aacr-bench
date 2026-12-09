@@ -90,11 +90,11 @@ chmod 600 .env
 ### 3. 转换与预览
 
 ```bash
-python -m converters.aacr_bench --version v2 --seed 42 --validate
+python -m converters.aacr_bench --version v2.1 --seed 42 --validate
 
 python -m pipeline run --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --preview --run-id v2-preview
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --preview --run-id v2.1-preview
 ```
 
 转换时会随机排列样本；对同一份输入数据使用相同的随机种子（如 `--seed 42`），每次得到的样本顺序一致。`--limit 2` 只处理转换后 JSONL 文件（每行一个 JSON 对象）中的前两条样本。重新转换会覆盖输出文件；改变输入或抽样参数时，应该使用新的 `--output` 路径，并保留原实验的数据文件与顺序。预览检查所需提交和代码差异，不调用评审模型；`--stage review` 确保此时不执行裁判评测。
@@ -103,15 +103,15 @@ python -m pipeline run --stage review --reviewer ocr \
 
 ```bash
 python -m pipeline run --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --run-id v2-baseline
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --run-id v2.1-baseline
 ```
 
 命令先执行评审阶段，调用评审模型生成意见；再执行裁判评测阶段。在真实裁判模式下，后者调用裁判模型进行语义匹配；本地模拟模式只计算相似度。程序随后计算指标，两个阶段均只处理上述前两条样本。
 
-本示例的评审结果保存在 `results/aacr_bench_v2/ocr/v2-baseline/`，指标保存在 `metrics/aacr_bench_v2/ocr/v2-baseline/`。再次评审时使用不同的运行名称，以保留之前的结果。
+本示例的评审结果保存在 `results/aacr_bench_v2_1/ocr/v2.1-baseline/`，指标保存在 `metrics/aacr_bench_v2_1/ocr/v2.1-baseline/`。再次评审时使用不同的运行名称，以保留之前的结果。
 
-使用 v1 时，将转换命令改为 `--version v1`，数据路径改为 `data/aacr_bench.jsonl`。配置相应 agent 和模型后，通过 `--reviewer claude` 或 `--reviewer codex` 选择其他评审器。
+切换其他版本时，转换参数与数据路径需成对修改：`--version v1` 对应 `data/aacr_bench.jsonl`，`--version v2` 对应 `data/aacr_bench_v2.jsonl`。配置相应 agent 和模型后，通过 `--reviewer claude` 或 `--reviewer codex` 选择其他评审器。
 
 模型配置、并发评审、只运行评审、评测已有结果及仓库准备的说明，见[评测指南](evaluation/README.zh-CN.md)。
 

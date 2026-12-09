@@ -208,11 +208,11 @@ The program loads `.env` automatically; matching variables passed from the termi
 ### 3. Convert and Preview
 
 ```bash
-python -m converters.aacr_bench --version v2 --seed 42 --validate
+python -m converters.aacr_bench --version v2.1 --seed 42 --validate
 
 python -m pipeline run --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --preview --run-id v2-preview
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --preview --run-id v2.1-preview
 ```
 
 Conversion randomly orders the samples; using the same random seed, such as `--seed 42`, with the same input produces the same sample order. `--limit 2` processes only the first two samples in the converted JSONL file (one JSON object per line). Conversion overwrites its output; you should use a new `--output` path when changing the input or sampling options, and preserve the original data file and order for saved runs. Preview checks the required commits and diff without calling the review model; `--stage review` prevents judge evaluation at this step.
@@ -221,15 +221,15 @@ Conversion randomly orders the samples; using the same random seed, such as `--s
 
 ```bash
 python -m pipeline run --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --run-id v2-baseline
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --run-id v2.1-baseline
 ```
 
 The review stage calls the review model to generate comments. Judge evaluation calls the judge model for semantic matching in real-judge mode, or calculates local similarity in simulation mode. The program then computes metrics. Both stages process the same first two samples.
 
-Review results are saved to `results/aacr_bench_v2/ocr/v2-baseline/`, and metrics to `metrics/aacr_bench_v2/ocr/v2-baseline/`. Use a different run name for a new review to preserve earlier results.
+Review results are saved to `results/aacr_bench_v2_1/ocr/v2.1-baseline/`, and metrics to `metrics/aacr_bench_v2_1/ocr/v2.1-baseline/`. Use a different run name for a new review to preserve earlier results.
 
-For v1, select `--version v1` and use `data/aacr_bench.jsonl`. After configuring the corresponding agent and model, select `--reviewer claude` or `--reviewer codex` to use another reviewer.
+For other versions, change the converter flag and dataset path together: `--version v1` with `data/aacr_bench.jsonl`, or `--version v2` with `data/aacr_bench_v2.jsonl`. After configuring the corresponding agent and model, select `--reviewer claude` or `--reviewer codex` to use another reviewer.
 
 
 ## Common Operations
@@ -240,13 +240,13 @@ Review first, then evaluate saved results:
 
 ```bash
 python -m pipeline run --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id v2-review
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id v2.1-review
 
 python -m pipeline run --stage eval --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id v2-review
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id v2.1-review
 ```
 
-Use the same data file and order, reviewer, sample limit, and run name in both commands. Use a new name for a new review experiment; using the same name again can overwrite existing results (the pipeline prints a warning when the run directory already exists). Use a name that begins and ends with a letter or digit, with periods, underscores, or hyphens inside, such as `v2-review`. For evaluation, use the directory name shown in the review log.
+Use the same data file and order, reviewer, sample limit, and run name in both commands. Use a new name for a new review experiment; using the same name again can overwrite existing results (the pipeline prints a warning when the run directory already exists). Use a name that begins and ends with a letter or digit, with periods, underscores, or hyphens inside, such as `v2.1-review`. For evaluation, use the directory name shown in the review log.
 
 ### Concurrency and Repeated Evaluation
 
@@ -256,8 +256,8 @@ To evaluate saved results again:
 
 ```bash
 python -m pipeline run --stage eval --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --run-id v2-review --eval-rounds 1
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --run-id v2.1-review --eval-rounds 1
 ```
 
 Each command uses the saved review results. Re-running evaluation reuses the persisted judge shards when the judge configuration and result files are unchanged (with `--eval-rounds > 1`, each cached round is replayed instead of being re-sampled); delete the run's `metrics/.../eval_instances/` directory to force fresh judge sampling. Preserve the previous metrics file before comparing evaluations.

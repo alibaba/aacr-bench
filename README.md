@@ -90,11 +90,11 @@ The program loads `.env` automatically; matching variables passed from the termi
 ### 3. Convert and Preview
 
 ```bash
-python -m converters.aacr_bench --version v2 --seed 42 --validate
+python -m converters.aacr_bench --version v2.1 --seed 42 --validate
 
 python -m pipeline run --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --preview --run-id v2-preview
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --preview --run-id v2.1-preview
 ```
 
 Conversion randomly orders the samples; using the same random seed, such as `--seed 42`, with the same input produces the same sample order. `--limit 2` processes only the first two samples in the converted JSONL file (one JSON object per line). Conversion overwrites its output; you should use a new `--output` path when changing the input or sampling options, and preserve the original data file and order for saved runs. Preview checks the required commits and diff without calling the review model; `--stage review` prevents judge evaluation at this step.
@@ -103,15 +103,15 @@ Conversion randomly orders the samples; using the same random seed, such as `--s
 
 ```bash
 python -m pipeline run --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --run-id v2-baseline
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --run-id v2.1-baseline
 ```
 
 The review stage calls the review model to generate comments. Judge evaluation calls the judge model for semantic matching in real-judge mode, or calculates local similarity in simulation mode. The program then computes metrics. Both stages process the same first two samples.
 
-Review results are saved to `results/aacr_bench_v2/ocr/v2-baseline/`, and metrics to `metrics/aacr_bench_v2/ocr/v2-baseline/`. Use a different run name for a new review to preserve earlier results.
+Review results are saved to `results/aacr_bench_v2_1/ocr/v2.1-baseline/`, and metrics to `metrics/aacr_bench_v2_1/ocr/v2.1-baseline/`. Use a different run name for a new review to preserve earlier results.
 
-For v1, select `--version v1` and use `data/aacr_bench.jsonl`. After configuring the corresponding agent and model, select `--reviewer claude` or `--reviewer codex` to use another reviewer.
+For other versions, change the converter flag and dataset path together: `--version v1` with `data/aacr_bench.jsonl`, or `--version v2` with `data/aacr_bench_v2.jsonl`. After configuring the corresponding agent and model, select `--reviewer claude` or `--reviewer codex` to use another reviewer.
 
 See the [evaluation guide](evaluation/README.md) for model configuration, concurrent review, review-only runs, evaluation of saved results, and repository setup.
 

@@ -59,7 +59,7 @@ python docker/build_image.py --image aacr-review:latest \
 
 ```bash
 python -m pipeline run --docker --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 \
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 \
   --run-id docker-preview --preview
 ```
 
@@ -67,14 +67,14 @@ python -m pipeline run --docker --stage review --reviewer ocr \
 
 ```bash
 python -m pipeline run --docker --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-review
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-review
 ```
 
 生成评审意见，然后在宿主评测：
 
 ```bash
 python -m pipeline run --docker --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-baseline
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-baseline
 ```
 
 默认 `--stage all` 下，每条样本评审完成即开始匹配；全部评审任务结束后在宿主汇总最终指标，与整批评价结果一致。评审失败时，失败前已经生成的意见仍会保留并进入评测。取消或致命运行错误会停止流水线。Docker `--preview` 会跳过评测。
@@ -83,7 +83,7 @@ python -m pipeline run --docker --reviewer ocr \
 
 ```bash
 python -m pipeline run --docker --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-review --retry
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-review --retry
 ```
 
 使用与原运行相同的数据集和 `--limit`。`--retry` 要求 run 目录、`--run-id` 和可读取的 `summary_<reviewer>.json` 已存在。它会先把失败样本的结果 JSON（以及可能存在的 MCP `.partial.json`）和 `docker-logs/instances/<attempt>/` 目录归档到 `retry-archive/<timestamp>/`，然后只重新运行失败样本；成功样本保持不变。归档失败时命令会在重跑前停止。`--stage all` 或 `--stage eval` 会在重试后继续评测，但仅当所有选中样本都成功时才进入评测；仍有失败时命令返回非零并跳过评测，修复后可再次执行 `--retry`。该流程允许 `--docker --stage eval --retry`；不带 `--retry` 的 `--docker --stage eval` 仍然无效。
@@ -91,20 +91,20 @@ python -m pipeline run --docker --stage review --reviewer ocr \
 评审过程中，每完成一个样本会输出一行本地时间、样本 ID、状态、收集到的意见数、耗时和总进度：
 
 ```text
-[14:32:10] [docker] [37/151] owner__repo@abc123 ok findings=6 duration=412.8s
+[14:32:10] [docker] [37/148] owner__repo@abc123 ok findings=6 duration=412.8s
 ```
 
 容器运行期间，每五分钟输出一行心跳日志，避免两次完成之间长时间无输出（pending 为尚未完成的实例数，含排队与运行中）：
 
 ```text
-[14:37:10] [docker] heartbeat: pending=114 completed=37 total=151 elapsed=300s
+[14:37:10] [docker] heartbeat: pending=111 completed=37 total=148 elapsed=300s
 ```
 
 只评测已有结果、不重试时，不带 `--docker`：
 
 ```bash
 python -m pipeline run --stage eval --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-review
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-review
 ```
 
 除 `--retry` 流程外，`--docker` 不能与 `--stage eval` 同用。评审和评测应使用相同的数据集、评审器、run-id 和样本数。`--limit` 按 JSONL 顺序取前 N 条；`--eval-rounds`、`--line-k` 和 `--use-deprecated-score` 保持原来的评测含义。
