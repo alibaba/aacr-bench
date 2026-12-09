@@ -27,7 +27,8 @@ evaluation/
 ├── docker/                    # Docker 镜像构建与容器内运行入口
 ├── benchmark/AACR-Bench/
 │   ├── v1/                   # v1 原始数据缓存和下载信息
-│   └── v2/                   # v2 原始数据缓存和下载信息
+│   ├── v2/                   # v2 原始数据缓存和下载信息
+│   └── v2.1/                 # v2.1 原始数据缓存和下载信息
 ├── data/                     # 转换后的 JSONL 数据
 ├── repo/                     # 默认仓库缓存
 ├── snapshots/                # 默认仓库快照压缩包缓存
@@ -152,14 +153,14 @@ evaluation/
 
 | 参数 | 默认值 | 含义 |
 | --- | --- | --- |
-| `--version` | `v1` | 选择 `v1` 或 `v2` 正例数据 |
+| `--version` | `v1` | 选择 `v1`、`v2` 或 `v2.1` 正例数据 |
 | `--input` | 版本对应路径 | 原始 JSON 文件 |
 | `--output` | 版本对应路径 | JSONL 输出文件 |
 | `--limit` | 全部 | 打乱原始数据后取前 N 条 |
 | `--seed` | 每次随机 | 固定样本顺序 |
 | `--validate` | 关闭 | 检查转换后的数据格式，不判断标注是否正确 |
 
-v1 默认输出 `data/aacr_bench.jsonl`，v2 输出 `data/aacr_bench_v2.jsonl`。原始数据首次使用时可按元数据文件下载并校验；自定义 AACR-Bench 输出文件名应保留 `v1` 或 `v2`，供连接检查识别版本。
+v1 默认输出 `data/aacr_bench.jsonl`，v2 输出 `data/aacr_bench_v2.jsonl`，v2.1 输出 `data/aacr_bench_v2_1.jsonl`。原始数据首次使用时可按元数据文件下载并校验；自定义 AACR-Bench 输出文件名应保留 `v1`、`v2` 或 `v2.1`，供连接检查识别版本。
 
 ## 快速开始
 

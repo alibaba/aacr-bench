@@ -9,7 +9,7 @@
 [![Paper](https://img.shields.io/badge/arXiv-2601.19494-b31b1b.svg)](https://arxiv.org/abs/2601.19494)
 [![Dataset](https://img.shields.io/badge/Hugging_Face-Dataset-yellow.svg)](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Versions](https://img.shields.io/badge/Dataset-v1%20%2F%20v2-green.svg)
+![Versions](https://img.shields.io/badge/Dataset-v1%20%2F%20v2%20%2F%20v2.1-green.svg)
 ![Languages](https://img.shields.io/badge/Languages-10-orange.svg)
 
 [English](README.md) | 简体中文
@@ -22,10 +22,11 @@ AACR-Bench 是一个面向多种编程语言的自动代码评审评测基准，
 
 数据集覆盖 **C、C++、C#、Go、Java、JavaScript、PHP、Python、Rust 和 TypeScript**。评审意见分为代码缺陷、可维护性与可读性、性能、安全漏洞四类问题，并标注所需上下文是代码变更、文件还是仓库。
 
-目前提供两个版本：
+目前提供三个版本：
 
 - **v1**：原始基准版本，包含正例和负例数据。
 - **v2**：v1 正例数据的子集，保留其中的高价值评审意见及对应的 PR。
+- **v2.1**：在 v2 基础上移除经人工复核确认有问题的参考评论，并删除不再包含参考评论的 PR。
 
 下表统计供评测使用的正例参考数据：
 
@@ -33,6 +34,7 @@ AACR-Bench 是一个面向多种编程语言的自动代码评审评测基准，
 | --- | ---: | ---: | ---: |
 | [v1（positive）](dataset/v1/positive_samples.json) | 196 | 1,506 | 50 |
 | [v2](dataset/v2/positive_samples.json) | 151 | 944 | 42 |
+| [v2.1](dataset/v2.1/positive_samples.json) | 148 | 863 | 42 |
 
 `evaluation/` 目录下的评审意见生成和评测流水线使用上述正例数据。v1 另提供[负例数据集](dataset/v1/negative_samples.json)，包含 155 个 PR、639 条评论，正负文件合计覆盖 200 个唯一 PR。
 

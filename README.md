@@ -9,7 +9,7 @@
 [![Paper](https://img.shields.io/badge/arXiv-2601.19494-b31b1b.svg)](https://arxiv.org/abs/2601.19494)
 [![Dataset](https://img.shields.io/badge/Hugging_Face-Dataset-yellow.svg)](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Versions](https://img.shields.io/badge/Dataset-v1%20%2F%20v2-green.svg)
+![Versions](https://img.shields.io/badge/Dataset-v1%20%2F%20v2%20%2F%20v2.1-green.svg)
 ![Languages](https://img.shields.io/badge/Languages-10-orange.svg)
 
 English | [简体中文](README.zh-CN.md)
@@ -22,10 +22,11 @@ AACR-Bench evaluates how well large language models identify code issues using r
 
 The dataset covers **C, C++, C#, Go, Java, JavaScript, PHP, Python, Rust, and TypeScript**. Comments are annotated as Code Defect, Maintainability and Readability, Performance, or Security Vulnerability, with context labels for code changes, files, or the repository.
 
-Two versions are available:
+Three versions are available:
 
 - **v1** is the original benchmark version, containing both positive and negative examples.
 - **v2** is a subset of v1's positive examples, containing selected high-value review comments and their corresponding pull requests.
+- **v2.1** is v2 with reference comments removed after human review, dropping the pull requests that no longer have any reference comment.
 
 The table reports the positive reference data used for evaluation:
 
@@ -33,6 +34,7 @@ The table reports the positive reference data used for evaluation:
 | --- | ---: | ---: | ---: |
 | [v1 (positive)](dataset/v1/positive_samples.json) | 196 | 1,506 | 50 |
 | [v2](dataset/v2/positive_samples.json) | 151 | 944 | 42 |
+| [v2.1](dataset/v2.1/positive_samples.json) | 148 | 863 | 42 |
 
 `evaluation/` contains the pipeline for generating review comments and evaluating them against the positive references listed above. v1 also provides a [negative dataset](dataset/v1/negative_samples.json) containing 155 PRs and 639 comments; the positive and negative files together cover 200 unique PRs.
 

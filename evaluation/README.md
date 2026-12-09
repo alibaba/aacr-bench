@@ -27,7 +27,8 @@ evaluation/
 ├── docker/                    # Docker image build and container runtime
 ├── benchmark/AACR-Bench/
 │   ├── v1/                   # v1 raw-data cache and download metadata
-│   └── v2/                   # v2 raw-data cache and download metadata
+│   ├── v2/                   # v2 raw-data cache and download metadata
+│   └── v2.1/                 # v2.1 raw-data cache and download metadata
 ├── data/                     # Converted JSONL data
 ├── repo/                     # Default repository cache
 ├── snapshots/                # Default repository archive cache
@@ -152,14 +153,14 @@ The review-process timeout is the value of `--timeout-minutes` plus five minutes
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--version` | `v1` | Select `v1` or `v2` positive data |
+| `--version` | `v1` | Select `v1`, `v2` or `v2.1` positive data |
 | `--input` | Version-specific path | Raw JSON file |
 | `--output` | Version-specific path | JSONL destination |
 | `--limit` | All | Shuffle the raw data, then select the first N records |
 | `--seed` | Random each time | Fix sample order |
 | `--validate` | Off | Check the converted data format, not annotation correctness |
 
-v1 outputs `data/aacr_bench.jsonl`; v2 outputs `data/aacr_bench_v2.jsonl`. Raw data can be downloaded and verified from its metadata file on first use. Custom AACR-Bench output names should retain `v1` or `v2` so connection checks can identify the version.
+v1 outputs `data/aacr_bench.jsonl`; v2 outputs `data/aacr_bench_v2.jsonl`; v2.1 outputs `data/aacr_bench_v2_1.jsonl`. Raw data can be downloaded and verified from its metadata file on first use. Custom AACR-Bench output names should retain `v1`, `v2` or `v2.1` so connection checks can identify the version.
 
 ## Quick Start
 

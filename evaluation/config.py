@@ -71,6 +71,7 @@ def network_timeout_seconds() -> int:
 BENCHMARK_VERSIONS = {
     "aacr_bench": "v1",
     "aacr_bench_v2": "v2",
+    "aacr_bench_v2_1": "v2.1",
 }
 
 
@@ -80,8 +81,10 @@ def benchmark_version_from_dataset(dataset_path_value: Path) -> str:
     if key in BENCHMARK_VERSIONS:
         return BENCHMARK_VERSIONS[key]
     # Allow renamed copies such as aacr_bench_v2_debug.jsonl while keeping
-    # the two official keys authoritative.
+    # the three official keys authoritative.
     lowered = key.lower()
+    if "v2_1" in lowered or "v2.1" in lowered:
+        return "v2.1"
     if "v2" in lowered:
         return "v2"
     if "v1" in lowered:
