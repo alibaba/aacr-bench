@@ -15,13 +15,15 @@ AACR-Bench 原始字段映射：
 
 原始数据约定：
   v1 放在 benchmark/AACR-Bench/v1/ 下，产物为 data/aacr_bench.jsonl；
-  v2 放在 benchmark/AACR-Bench/v2/ 下，产物为 data/aacr_bench_v2.jsonl。
+  v2 放在 benchmark/AACR-Bench/v2/ 下，产物为 data/aacr_bench_v2.jsonl；
+  v2.1 放在 benchmark/AACR-Bench/v2.1/ 下，产物为 data/aacr_bench_v2_1.jsonl。
 不传 --input / --output 时按 --version 采用对应约定，无需手填长路径。
 约定输入缺失时，按同名 positive_samples.meta.json 描述从远端拉取并校验后缓存到本地。
 
 用法（在 evaluation/ 目录内、已激活 venv）：
     python -m converters.aacr_bench --version v1 [--limit 30] [--validate]
     python -m converters.aacr_bench --version v2 [--limit 30] [--validate]
+    python -m converters.aacr_bench --version v2.1 [--limit 30] [--validate]
     # 或显式指定：
     python -m converters.aacr_bench \
         --input benchmark/AACR-Bench/v1/positive_samples.json \
@@ -51,6 +53,7 @@ from schema import ReferenceComment, ReviewInstance, load_instances  # noqa: E40
 BENCHMARK_NAME = "AACR-Bench"
 BENCHMARK_KEY = "aacr_bench"
 BENCHMARK_KEY_V2 = "aacr_bench_v2"
+BENCHMARK_KEY_V2_1 = "aacr_bench_v2_1"
 
 VERSION_CONFIG = {
     "v1": {
@@ -60,6 +63,10 @@ VERSION_CONFIG = {
     "v2": {
         "input": config.benchmark_raw_dir(BENCHMARK_NAME) / "v2" / "positive_samples.json",
         "output": config.dataset_path(BENCHMARK_KEY_V2),
+    },
+    "v2.1": {
+        "input": config.benchmark_raw_dir(BENCHMARK_NAME) / "v2.1" / "positive_samples.json",
+        "output": config.dataset_path(BENCHMARK_KEY_V2_1),
     },
 }
 DEFAULT_INPUT = VERSION_CONFIG["v1"]["input"]
@@ -279,9 +286,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="AACR-Bench JSON -> 标准格式转换器")
     parser.add_argument(
         "--version",
-        choices=("v1", "v2"),
+        choices=("v1", "v2", "v2.1"),
         default="v1",
-        help="数据版本；v1 默认读 benchmark/AACR-Bench/v1，v2 默认读 v2",
+        help="数据版本；v1 默认读 benchmark/AACR-Bench/v1，v2 默认读 v2，v2.1 默认读 v2.1",
     )
     parser.add_argument(
         "--input",

@@ -26,5 +26,7 @@
 !benchmark/AACR-Bench/
 !benchmark/AACR-Bench/v1/
 !benchmark/AACR-Bench/v2/
+!benchmark/AACR-Bench/v2.1/
 !benchmark/AACR-Bench/v1/positive_samples.meta.json
 !benchmark/AACR-Bench/v2/positive_samples.meta.json
+!benchmark/AACR-Bench/v2.1/positive_samples.meta.json

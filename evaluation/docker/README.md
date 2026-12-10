@@ -59,7 +59,7 @@ Preview repository preparation without calling a model:
 
 ```bash
 python -m pipeline run --docker --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 \
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 \
   --run-id docker-preview --preview
 ```
 
@@ -67,14 +67,14 @@ Generate reviews and stop after the review stage:
 
 ```bash
 python -m pipeline run --docker --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-review
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-review
 ```
 
 Generate reviews, then evaluate them on the host:
 
 ```bash
 python -m pipeline run --docker --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-baseline
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-baseline
 ```
 
 The default `--stage all` starts matching each sample as soon as its review finishes; final metrics are aggregated on the host once every review task is done, identical to a full batch evaluation. A failed review still keeps any findings produced before the failure, and those findings are included in evaluation. Cancellation or a fatal runner error stops the pipeline. Docker `--preview` skips evaluation.
@@ -83,7 +83,7 @@ To retry only the failed samples in an existing run, add `--retry` and keep the 
 
 ```bash
 python -m pipeline run --docker --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-review --retry
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-review --retry
 ```
 
 Use the same dataset and `--limit` as the original run. `--retry` requires an existing run directory, `--run-id`, and a readable `summary_<reviewer>.json`. It archives the failed samples' result JSON (and any MCP `.partial.json`) plus `docker-logs/instances/<attempt>/` directories under `retry-archive/<timestamp>/`, then reruns only the failed samples. Successful results remain unchanged. If archiving fails, the command stops before rerunning. With `--stage all` or `--stage eval`, evaluation continues after the retry only when every selected sample has succeeded; if failures remain, the command exits non-zero and does not evaluate. Repeat `--retry` after fixing the remaining failures. `--docker --stage eval --retry` is allowed for this workflow; plain `--docker --stage eval` is still invalid.
@@ -91,20 +91,20 @@ Use the same dataset and `--limit` as the original run. `--retry` requires an ex
 During review, each completed sample prints a line with the local time, sample ID, status, collected finding count, duration, and overall progress:
 
 ```text
-[14:32:10] [docker] [37/151] owner__repo@abc123 ok findings=6 duration=412.8s
+[14:32:10] [docker] [37/148] owner__repo@abc123 ok findings=6 duration=412.8s
 ```
 
 While containers are running, a heartbeat line is printed every five minutes so long runs are not silent between completions (pending counts instances not yet completed, queued or in-flight):
 
 ```text
-[14:37:10] [docker] heartbeat: pending=114 completed=37 total=151 elapsed=300s
+[14:37:10] [docker] heartbeat: pending=111 completed=37 total=148 elapsed=300s
 ```
 
 To evaluate saved results without retrying, leave out `--docker`:
 
 ```bash
 python -m pipeline run --stage eval --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl --limit 2 --run-id docker-review
+  --dataset data/aacr_bench_v2_1.jsonl --limit 2 --run-id docker-review
 ```
 
 `--docker` cannot be combined with `--stage eval` unless `--retry` is also set. Review and evaluation should use the same dataset, reviewer, run ID, and sample limit. `--limit` takes the first N JSONL rows; `--eval-rounds`, `--line-k` and `--use-deprecated-score` keep their evaluation meanings.

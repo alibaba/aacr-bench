@@ -9,7 +9,7 @@
 [![Paper](https://img.shields.io/badge/arXiv-2601.19494-b31b1b.svg)](https://arxiv.org/abs/2601.19494)
 [![Dataset](https://img.shields.io/badge/Hugging_Face-Dataset-yellow.svg)](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-![Versions](https://img.shields.io/badge/Dataset-v1%20%2F%20v2-green.svg)
+![Versions](https://img.shields.io/badge/Dataset-v1%20%2F%20v2%20%2F%20v2.1-green.svg)
 ![Languages](https://img.shields.io/badge/Languages-10-orange.svg)
 
 English | [简体中文](README.zh-CN.md)
@@ -22,10 +22,11 @@ AACR-Bench evaluates how well large language models identify code issues using r
 
 The dataset covers **C, C++, C#, Go, Java, JavaScript, PHP, Python, Rust, and TypeScript**. Comments are annotated as Code Defect, Maintainability and Readability, Performance, or Security Vulnerability, with context labels for code changes, files, or the repository.
 
-Two versions are available:
+Three versions are available:
 
 - **v1** is the original benchmark version, containing both positive and negative examples.
 - **v2** is a subset of v1's positive examples, containing selected high-value review comments and their corresponding pull requests.
+- **v2.1** is v2 with reference comments removed after human review, dropping the pull requests that no longer have any reference comment.
 
 The table reports the positive reference data used for evaluation:
 
@@ -33,6 +34,7 @@ The table reports the positive reference data used for evaluation:
 | --- | ---: | ---: | ---: |
 | [v1 (positive)](dataset/v1/positive_samples.json) | 196 | 1,506 | 50 |
 | [v2](dataset/v2/positive_samples.json) | 151 | 944 | 42 |
+| [v2.1](dataset/v2.1/positive_samples.json) | 148 | 863 | 42 |
 
 `evaluation/` contains the pipeline for generating review comments and evaluating them against the positive references listed above. v1 also provides a [negative dataset](dataset/v1/negative_samples.json) containing 155 PRs and 639 comments; the positive and negative files together cover 200 unique PRs.
 
@@ -88,11 +90,11 @@ The program loads `.env` automatically; matching variables passed from the termi
 ### 3. Convert and Preview
 
 ```bash
-python -m converters.aacr_bench --version v2 --seed 42 --validate
+python -m converters.aacr_bench --version v2.1 --seed 42 --validate
 
 python -m pipeline run --stage review --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --preview --run-id v2-preview
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --preview --run-id v2.1-preview
 ```
 
 Conversion randomly orders the samples; using the same random seed, such as `--seed 42`, with the same input produces the same sample order. `--limit 2` processes only the first two samples in the converted JSONL file (one JSON object per line). Conversion overwrites its output; you should use a new `--output` path when changing the input or sampling options, and preserve the original data file and order for saved runs. Preview checks the required commits and diff without calling the review model; `--stage review` prevents judge evaluation at this step.
@@ -101,15 +103,15 @@ Conversion randomly orders the samples; using the same random seed, such as `--s
 
 ```bash
 python -m pipeline run --reviewer ocr \
-  --dataset data/aacr_bench_v2.jsonl \
-  --limit 2 --run-id v2-baseline
+  --dataset data/aacr_bench_v2_1.jsonl \
+  --limit 2 --run-id v2.1-baseline
 ```
 
 The review stage calls the review model to generate comments. Judge evaluation calls the judge model for semantic matching in real-judge mode, or calculates local similarity in simulation mode. The program then computes metrics. Both stages process the same first two samples.
 
-Review results are saved to `results/aacr_bench_v2/ocr/v2-baseline/`, and metrics to `metrics/aacr_bench_v2/ocr/v2-baseline/`. Use a different run name for a new review to preserve earlier results.
+Review results are saved to `results/aacr_bench_v2_1/ocr/v2.1-baseline/`, and metrics to `metrics/aacr_bench_v2_1/ocr/v2.1-baseline/`. Use a different run name for a new review to preserve earlier results.
 
-For v1, select `--version v1` and use `data/aacr_bench.jsonl`. After configuring the corresponding agent and model, select `--reviewer claude` or `--reviewer codex` to use another reviewer.
+For other versions, change the converter flag and dataset path together: `--version v1` with `data/aacr_bench.jsonl`, or `--version v2` with `data/aacr_bench_v2.jsonl`. After configuring the corresponding agent and model, select `--reviewer claude` or `--reviewer codex` to use another reviewer.
 
 See the [evaluation guide](evaluation/README.md) for model configuration, concurrent review, review-only runs, evaluation of saved results, and repository setup.
 

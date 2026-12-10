@@ -132,6 +132,8 @@ class DockerReviewConfig:
     def dataset_name(self) -> str:
         """Return a dataset filename accepted by benchmark_version_from_dataset."""
         key = Path(self.dataset).stem.lower()
+        if "v2_1" in key or "v2.1" in key:
+            return "aacr_bench_v2_1.jsonl"
         if "v2" in key:
             return "aacr_bench_v2.jsonl"
         if "v1" in key:
