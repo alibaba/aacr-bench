@@ -21,7 +21,6 @@ import asyncio
 import concurrent.futures
 import difflib
 import json
-import logging
 import os
 import re
 import threading
@@ -209,27 +208,23 @@ async def match_semantic(reference_note: str, generated_note: str) -> Dict[str, 
         "Your answer:"
     )
 
-    try:
-        response = await _get_llm_client().chat.completions.create(
-            model=os.getenv(config.JUDGE_MODEL_VAR, "multiline_judge_model"),
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.7,
-            max_tokens=40000,
-            top_p=0.95,
-            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-        )
-        result_text = response.choices[0].message.content.strip().lower()
-        is_similar = (
-            "yes" in result_text
-            or "similar" in result_text
-            or "same" in result_text
-            or "identical" in result_text
-            or "equivalent" in result_text
-        ) and ("no" not in result_text.split("yes")[0] if "yes" in result_text else True)
-        return {"is_similar": is_similar, "reason": result_text}
-    except Exception as error:  # noqa: BLE001 - 单条判定失败不应中断整体评测
-        logging.error("裁判模型调用失败: %s", error)
-        return {"is_similar": False, "reason": f"评估过程出错: {error}"}
+    response = await _get_llm_client().chat.completions.create(
+        model=os.getenv(config.JUDGE_MODEL_VAR, "multiline_judge_model"),
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.7,
+        max_tokens=40000,
+        top_p=0.95,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    )
+    result_text = response.choices[0].message.content.strip().lower()
+    is_similar = (
+        "yes" in result_text
+        or "similar" in result_text
+        or "same" in result_text
+        or "identical" in result_text
+        or "equivalent" in result_text
+    ) and ("no" not in result_text.split("yes")[0] if "yes" in result_text else True)
+    return {"is_similar": is_similar, "reason": result_text}
 
 
 def diff_location_is_same(
@@ -385,6 +380,28 @@ async def match_llm_file_level(
     numbered_refs = "\n".join(
         f"{i + 1}. [L{ref_lines[i]}] {note}" for i, note in enumerate(ref_notes)
     )
+    structured = os.getenv(config.JUDGE_STRUCTURED_VAR, "").lower() == "true"
+    output_instructions = """For each Reference Comment, briefly state whether it matches and why (one line each).
+Then return a JSON array of matched numbers on the LAST line. If none match, return [].
+
+Example:
+1. Match — both flag the uninitialized variable risk
+2. No match — ref discusses naming, generated discusses null check
+3. Match — same concern about missing error handling
+
+[1, 3]
+
+Your answer:"""
+    if structured:
+        output_instructions = """Return only a JSON object with exactly these fields:
+- "reason": a string briefly explaining the match decision.
+- "matched": an array of unique 1-based Reference Comment numbers that match.
+If none match, use an empty array. Do not add any other fields or Markdown.
+
+Example:
+{"reason": "References 1 and 3 raise the same concern.", "matched": [1, 3]}
+
+Your answer:"""
 
     prompt = f"""
 -Role-
@@ -405,43 +422,75 @@ Focus solely on semantic equivalence of the underlying issue — ignore differen
 
 -Output-
 
-For each Reference Comment, briefly state whether it matches and why (one line each).
-Then return a JSON array of matched numbers on the LAST line. If none match, return [].
-
-Example:
-1. Match — both flag the uninitialized variable risk
-2. No match — ref discusses naming, generated discusses null check
-3. Match — same concern about missing error handling
-
-[1, 3]
-
-Your answer:
+{output_instructions}
 """
 
+    reasoning_effort = os.getenv(config.JUDGE_REASONING_EFFORT_VAR, "")
+
     async with _loop_resources().semaphore:
-        try:
-            response = await _get_llm_client().chat.completions.create(
-                model=os.getenv(config.JUDGE_MODEL_VAR, "file_level_judge_model"),
-                messages=[{"role": "user", "content": prompt}],
-                temperature=0,
-                max_tokens=3000,
-                top_p=0.95,
-                extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-            )
-            result_text = (response.choices[0].message.content or "").strip()
-            matches = re.findall(r"\[[\d,\s]*\]", result_text)
-            if matches:
-                indices = json.loads(matches[-1])
-                valid_indices = [
-                    i
-                    for i in indices
-                    if isinstance(i, int) and 1 <= i <= len(ref_notes)
-                ]
-                return {"matched": valid_indices, "reason": result_text}
-            return {"matched": [], "reason": result_text}
-        except Exception as error:  # noqa: BLE001 - 单条判定失败不应中断整体评测
-            logging.error("文件级裁判模型调用失败: %s", error)
-            return {"matched": [], "reason": f"评估过程出错: {error}"}
+        request = {
+            "model": os.getenv(config.JUDGE_MODEL_VAR, "file_level_judge_model"),
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+            "max_tokens": 3000,
+            "top_p": 0.95,
+        }
+        if reasoning_effort:
+            request["reasoning_effort"] = reasoning_effort
+        else:
+            request["extra_body"] = {
+                "chat_template_kwargs": {"enable_thinking": False}
+            }
+        if structured:
+            request["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "file_level_judge_result",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "reason": {"type": "string"},
+                            "matched": {
+                                "type": "array",
+                                "items": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": len(ref_notes),
+                                },
+                            },
+                        },
+                        "required": ["reason", "matched"],
+                        "additionalProperties": False,
+                    },
+                },
+            }
+        response = await _get_llm_client().chat.completions.create(**request)
+        result_text = (response.choices[0].message.content or "").strip()
+        if structured:
+            result = json.loads(result_text)
+            if (
+                not isinstance(result, dict)
+                or set(result) != {"reason", "matched"}
+                or not isinstance(result.get("reason"), str)
+            ):
+                raise ValueError(f"文件级裁判模型返回无效结构化对象: {result_text}")
+            indices = result["matched"]
+        else:
+            final_line = result_text.splitlines()[-1] if result_text else ""
+            indices = json.loads(final_line)
+        if not isinstance(indices, list) or any(
+            isinstance(i, bool) or not isinstance(i, int) or not 1 <= i <= len(ref_notes)
+            for i in indices
+        ):
+            invalid_result = result_text if structured else final_line
+            raise ValueError(f"文件级裁判模型返回无效编号: {invalid_result}")
+        if structured and len(indices) != len(set(indices)):
+            raise ValueError(f"文件级裁判模型返回重复编号: {result_text}")
+        return {
+            "matched": indices,
+            "reason": result["reason"] if structured else result_text,
+        }
 
 
 async def evaluate_file_level_semantics(
