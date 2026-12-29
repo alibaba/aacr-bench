@@ -396,6 +396,8 @@ def _shard_fingerprint(
         "judge_use_mock": bool(USE_MOCK_LLM),
         "judge_model": os.getenv(config.JUDGE_MODEL_VAR, ""),
         "judge_base_url": os.getenv(config.JUDGE_BASE_URL_VAR, ""),
+        # Earlier shards could miss same-file matches for e.g. "./src/app.py".
+        "path_normalization": "posix-components-v1",
         "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
         "result_sha256": _file_sha256(result_file) if result_file else None,
     }

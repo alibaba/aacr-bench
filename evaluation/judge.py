@@ -27,6 +27,7 @@ import re
 import threading
 import weakref
 from collections import defaultdict
+from pathlib import PurePosixPath
 from typing import Any, Dict, List, Optional
 
 from typing_extensions import deprecated
@@ -245,10 +246,12 @@ def diff_location_is_same(
 
 
 def _normalize_path(path: str) -> str:
-    """归一化路径，统一分隔符为 /。"""
+    """Compare repo paths lexically, preserving case, dotfiles and parent segments."""
     if not path:
         return ""
-    return path.replace("\\/", "/").replace("\\", "/")
+    path = path.replace("\\/", "/").replace("\\", "/")
+    normalized = str(PurePosixPath(path))
+    return "" if normalized == "." else normalized
 
 
 def _strip_thinking_tags(text: str) -> str:
