@@ -29,13 +29,98 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import config
 from schema import ReviewInstance
 from typing_extensions import deprecated
+
+
+_JUDGE_CALL_LOG_LOCK = threading.Lock()
+_JUDGE_CALL_LOG_WARNED = False
+
+
+def _append_judge_call_log(output_dir: Path, events: List[Dict[str, Any]]) -> None:
+    """Append per-call judge diagnostics to output_dir/judge_calls.jsonl."""
+    global _JUDGE_CALL_LOG_WARNED
+    if not events:
+        return
+    path = Path(output_dir) / "judge_calls.jsonl"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = "".join(
+            json.dumps(event, ensure_ascii=False) + "\n" for event in events
+        )
+        with _JUDGE_CALL_LOG_LOCK:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(lines)
+                handle.flush()
+    except Exception as error:
+        if not _JUDGE_CALL_LOG_WARNED:
+            _JUDGE_CALL_LOG_WARNED = True
+            logging.warning(
+                "judge_calls.jsonl is not writable (%s); continuing with metrics only.",
+                error,
+            )
+
+
+def _judge_prompt_version(use_deprecated_score: bool) -> str:
+    if use_deprecated_score:
+        return LEGACY_SEMANTIC_PROMPT_VERSION
+    return current_file_level_prompt_version()
+
+
+def _collect_judge_call_events(
+    instance_id: str,
+    reviewer: str,
+    gen_match_records: List[Dict[str, Any]],
+    channel: str = "file_level",
+) -> List[Dict[str, Any]]:
+    """Pop internal judge_call metadata from records and build sidecar events."""
+    events: List[Dict[str, Any]] = []
+    for record in gen_match_records:
+        call = record.pop("judge_call", None)
+        if not isinstance(call, dict):
+            continue
+        events.append({
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "instance_id": instance_id,
+            "reviewer": reviewer,
+            "channel": channel,
+            "judge_status": record_judge_status(record),
+            "judge": call.get("judge", "unknown"),
+            "model": call.get("model"),
+            "prompt_version": call.get("prompt_version"),
+            "prompt_sha256": call.get("prompt_sha256"),
+            "prompt_chars": call.get("prompt_chars"),
+            "path": record.get("path"),
+            "from_line": record.get("from_line"),
+            "to_line": record.get("to_line"),
+            "candidate_count": call.get("candidate_count"),
+            "latency_ms": call.get("latency_ms"),
+            "response_chars": call.get("response_chars", 0),
+            "attempts": call.get("attempts", 1),
+            "retry_count": call.get("retry_count", 0),
+            "retry_reasons": call.get("retry_reasons") or [],
+            "retry_wait_ms": call.get("retry_wait_ms", 0.0),
+            "status_code": call.get("status_code"),
+            "error_type": call.get("error_type"),
+            "finish_reason": call.get("finish_reason"),
+            "refusal_chars": call.get("refusal_chars", 0),
+            "prompt_tokens": call.get("prompt_tokens"),
+            "completion_tokens": call.get("completion_tokens"),
+            "total_tokens": call.get("total_tokens"),
+            "response_id": call.get("response_id"),
+            "response_model": call.get("response_model"),
+            "outcome": call.get("outcome", "unknown"),
+            "parse_state": call.get("parse_state"),
+            "matched_count": len(record.get("matched_gt_indices") or []),
+            "reason_present": bool(record.get("judge_reason")),
+            "error": call.get("error"),
+        })
+    return events
 
 
 def _bootstrap_judge_env() -> None:
@@ -58,11 +143,14 @@ _bootstrap_judge_env()
 
 # 本地评测核心（在 Judge env 注入之后导入）
 from judge import (  # noqa: E402
+    LEGACY_SEMANTIC_PROMPT_VERSION,
     USE_MOCK_LLM,
     compute_cr_statistics,
+    current_file_level_prompt_version,
     evaluate_comments,
     evaluate_file_level_semantics,
     print_llm_request_statistics,
+    record_judge_status,
     run_on_judge_loop,
     shutdown_judge_loop,
 )
@@ -295,6 +383,11 @@ def _base_summary(stats: Dict[str, Any]) -> Dict[str, Any]:
         "total_tokens": total_input_tokens + total_output_tokens,
         "avg_input_tokens": round(total_input_tokens / evaluated) if evaluated else 0,
         "avg_output_tokens": round(total_output_tokens / evaluated) if evaluated else 0,
+        "judge_calls": stats.get("judge_calls", 0),
+        "judge_retries": stats.get("judge_retries", 0),
+        "judge_failed_calls": stats.get("judge_failed_calls", 0),
+        "judge_failed_instances": stats.get("judge_failed_instances", 0),
+        "judge_failure_types": stats.get("judge_failure_types", {}),
     }
 
 
@@ -356,7 +449,7 @@ def _compute_summary_deprecated(stats: Dict[str, Any]) -> Dict[str, Any]:
 # finishes; final aggregation replays them in dataset order.
 # ---------------------------------------------------------------------------
 
-EVAL_INSTANCE_SCHEMA_VERSION = "eval_instance/v1"
+EVAL_INSTANCE_SCHEMA_VERSION = "eval_instance/v2"
 
 
 def _file_sha256(path: Path) -> Optional[str]:
@@ -396,6 +489,7 @@ def _shard_fingerprint(
         "judge_use_mock": bool(USE_MOCK_LLM),
         "judge_model": os.getenv(config.JUDGE_MODEL_VAR, ""),
         "judge_base_url": os.getenv(config.JUDGE_BASE_URL_VAR, ""),
+        "judge_prompt_version": _judge_prompt_version(use_deprecated_score),
         # Earlier shards could miss same-file matches for e.g. "./src/app.py".
         "path_normalization": "posix-components-v1",
         "reference_sha256": hashlib.sha256(reference_bytes).hexdigest(),
@@ -435,6 +529,8 @@ def _load_cached_shard(
     shard = payload.get("shard")
     if not isinstance(shard, dict) or shard.get("instance_id") != instance_id:
         return None
+    # Failed shards are cached too; evaluate_instance_cached retries only the
+    # failed judge calls recorded inside them.
     if not shard.get("missing"):
         required = ("cr_stats", "generated_count", "matched_generated_count", "usage", "entry")
         if any(key not in shard for key in required):
@@ -474,12 +570,15 @@ async def evaluate_instance(
     reviewer: str,
     line_k: int = 1,
     use_deprecated_score: bool = False,
+    output_dir: Optional[Path] = None,
+    cached_shard: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Evaluate one instance and return a self-contained aggregation shard.
 
     The shard carries raw counters plus the entry serialized after the judge
     wrote its match flags; aggregating shards in dataset order reproduces the
-    batch evaluation field by field.
+    batch evaluation field by field. When cached_shard is supplied, successful
+    cached records are reused and only failed/missing judge calls are retried.
     """
     generated = load_target_comments(results_dir, reviewer, instance.instance_id)
     if generated is None:
@@ -489,15 +588,86 @@ async def evaluate_instance(
     generated_count = len([c for c in generated if isinstance(c, dict) and c.get("note")])
 
     gen_match_records: List[Dict[str, Any]] = []
+    deprecated_call_records: List[Dict[str, Any]] = []
     matched_generated_count = 0
+    cached_records = None
+    cached_retry_counts = None
+    cached_call_records = None
+    if cached_shard:
+        if use_deprecated_score:
+            cached_call_records = cached_shard.get("deprecated_call_records")
+        else:
+            cached_entry = cached_shard.get("entry")
+            if isinstance(cached_entry, dict):
+                cached_records = cached_entry.get("generated_comments")
+            cached_retry_counts = cached_shard.get("judge_retry_counts")
     if use_deprecated_score:
         if reference:
-            await evaluate_comments(reference, generated, k=line_k)
+            await evaluate_comments(
+                reference,
+                generated,
+                k=line_k,
+                call_records=deprecated_call_records,
+                cached_call_records=cached_call_records,
+            )
     else:
         # 准确率分子由 judge 返回：命中了未被覆盖 GT 的生成评论数（重复命中不计）
         _, matched_generated_count, gen_match_records = (
-            await evaluate_file_level_semantics(reference, generated)
+            await evaluate_file_level_semantics(
+                reference,
+                generated,
+                cached_records=cached_records,
+                cached_retry_counts=cached_retry_counts,
+            )
         )
+
+    judge_records = deprecated_call_records if use_deprecated_score else gen_match_records
+    if use_deprecated_score:
+        judge_calls_count = len(deprecated_call_records)
+        judge_retry_count = sum(
+            int(record.get("retry_count") or 0)
+            for record in deprecated_call_records
+        )
+    else:
+        judge_calls_count = sum(
+            1 for record in gen_match_records if record.get("_judge_called")
+        )
+        judge_retry_count = sum(
+            int(record.get("_judge_retry_count") or 0)
+            for record in gen_match_records
+        )
+    judge_failed_calls = sum(
+        1 for record in judge_records if record_judge_status(record) == "failed"
+    )
+    judge_failure_types: Dict[str, int] = {}
+    for record in judge_records:
+        if record_judge_status(record) != "failed":
+            continue
+        call_meta = record.get("judge_call") or {}
+        error_type = call_meta.get("error_type")
+        parse_state = call_meta.get("parse_state")
+        if error_type == "response_error":
+            failure_type = parse_state or "response_error"
+        else:
+            failure_type = error_type or parse_state or "unknown"
+        judge_failure_types[failure_type] = (
+            judge_failure_types.get(failure_type, 0) + 1
+        )
+    judge_retry_counts: List[int] = []
+    if not use_deprecated_score:
+        for record in gen_match_records:
+            judge_retry_counts.append(
+                int(record.pop("_judge_retry_count", 0) or 0)
+            )
+            record.pop("_judge_called", None)
+    judge_call_events = _collect_judge_call_events(
+        instance.instance_id,
+        reviewer,
+        judge_records,
+        channel="deprecated_semantic" if use_deprecated_score else "file_level",
+    )
+    if output_dir is not None:
+        _append_judge_call_log(output_dir, judge_call_events)
 
     cr_stats = compute_cr_statistics(reference, generated_count, matched_generated_count)
     usage = _extract_usage_from_result(results_dir, reviewer, instance.instance_id)
@@ -508,15 +678,24 @@ async def evaluate_instance(
     }
     if not use_deprecated_score:
         entry["generated_comments"] = gen_match_records
-    return {
+    shard: Dict[str, Any] = {
         "instance_id": instance.instance_id,
         "missing": False,
         "cr_stats": cr_stats,
         "generated_count": generated_count,
         "matched_generated_count": matched_generated_count,
+        "judge_calls": judge_calls_count,
+        "judge_retries": judge_retry_count,
+        "judge_failed_calls": judge_failed_calls,
+        "judge_failure_types": judge_failure_types,
         "usage": usage,
         "entry": entry,
     }
+    if use_deprecated_score:
+        shard["deprecated_call_records"] = deprecated_call_records
+    else:
+        shard["judge_retry_counts"] = judge_retry_counts
+    return shard
 
 
 async def evaluate_instance_cached(
@@ -537,7 +716,16 @@ async def evaluate_instance_cached(
     )
     if shard is None:
         shard = await evaluate_instance(
-            instance, results_dir, reviewer, line_k, use_deprecated_score
+            instance, results_dir, reviewer, line_k, use_deprecated_score,
+            output_dir=output_dir,
+        )
+        _persist_shard(
+            output_dir, round_index, instance.instance_id, fingerprint, shard
+        )
+    elif shard.get("judge_failed_calls", 0):
+        shard = await evaluate_instance(
+            instance, results_dir, reviewer, line_k, use_deprecated_score,
+            output_dir=output_dir, cached_shard=shard,
         )
         _persist_shard(
             output_dir, round_index, instance.instance_id, fingerprint, shard
@@ -585,6 +773,11 @@ async def evaluate(
         "total_duration_seconds": 0.0,
         "total_input_tokens": 0,
         "total_output_tokens": 0,
+        "judge_calls": 0,
+        "judge_retries": 0,
+        "judge_failed_calls": 0,
+        "judge_failed_instances": 0,
+        "judge_failure_types": {},
     }
     eval_results: List[Dict[str, Any]] = []
     missing_ids: List[str] = []
@@ -618,6 +811,16 @@ async def evaluate(
                 "file_semantic_match_count"
             ]
             stats["matched_generated_notes"] += shard["matched_generated_count"]
+        stats["judge_calls"] += shard.get("judge_calls", 0)
+        stats["judge_retries"] += shard.get("judge_retries", 0)
+        failed_calls = shard.get("judge_failed_calls", 0)
+        stats["judge_failed_calls"] += failed_calls
+        if failed_calls:
+            stats["judge_failed_instances"] += 1
+        for failure_type, count in (shard.get("judge_failure_types") or {}).items():
+            stats["judge_failure_types"][failure_type] = (
+                stats["judge_failure_types"].get(failure_type, 0) + count
+            )
 
         # 累计执行用时和 token 消耗
         usage = shard.get("usage")
@@ -650,6 +853,7 @@ async def evaluate(
             "line_k": line_k,
             "limit": limit,
             "score_mode": "deprecated" if use_deprecated_score else "file_semantic",
+            "judge_prompt_version": _judge_prompt_version(use_deprecated_score),
             "missing_instance_ids": missing_ids,
         },
         "summary": summary,
@@ -805,6 +1009,18 @@ def print_summary(reviewer: str, result_data: Dict[str, Any]) -> None:
     print(f"总 token:        {summary.get('total_tokens', 0):,}")
     print(f"平均输入 token:  {summary.get('avg_input_tokens', 0):,}")
     print(f"平均输出 token:  {summary.get('avg_output_tokens', 0):,}")
+    print("-" * 56)
+    print(
+        f"judge 调用数: {summary.get('judge_calls', 0)}"
+        f"（重试次数 {summary.get('judge_retries', 0)}）"
+    )
+    print(
+        f"judge 失败条目: {summary.get('judge_failed_calls', 0)}"
+        f"（涉及样本 {summary.get('judge_failed_instances', 0)}）"
+    )
+    failure_types = summary.get("judge_failure_types") or {}
+    if failure_types:
+        print(f"judge 失败类型: {failure_types}")
     print("=" * 56)
 
 

@@ -120,10 +120,14 @@ Loading checks required fields, line values, and duplicate `instance_id` values.
 | `CODEX_HOME_BASE`, `CODEX_HOME_BACKUP` | Parent directory for temporary Codex configuration, and where to save it after review |
 | `JUDGE_USE_MOCK` | Use local similarity when `true` |
 | `JUDGE_CONCURRENCY` | Concurrent file-level judge requests; default 3 |
+| `JUDGE_MAX_RETRIES` | Retries per logical judge call (per match/prompt); default 2 (initial attempt + up to 2 retries); `0` disables retries; range 0-10 |
+| `JUDGE_REQUEST_TIMEOUT_SECONDS` | Optional per-request timeout in seconds; SDK default when unset |
 | `HF_ENDPOINT` | Hugging Face service or mirror |
 | `NETWORK_TIMEOUT_SECONDS` | Timeout for connection checks and supported download requests; default 60 seconds, excluding judge requests and total run time |
 
 If `CODEX_MODEL` is omitted, Codex uses its default model. Without `CODEX_HOME_BACKUP`, the generated directory is cleaned up after review. Missing `JUDGE_API_KEY` or enabled `JUDGE_USE_MOCK` selects local simulation, intended only for workflow checks. Evaluation logs identify the active judge mode.
+
+Judge calls retry transient errors and file-level empty or invalid responses up to `JUDGE_MAX_RETRIES` times, then continue as empty matches and report failures in the summary. Failed shards are cached with per-record `judge_status`; later runs retry only the failed calls. The SDK's hidden retries are disabled, and judge requests always disable model thinking.
 
 ### Run Parameters
 
@@ -268,10 +272,11 @@ Each command uses the saved review results. Re-running evaluation reuses the per
 
 | Location | Contents |
 | --- | --- |
-| `results/<dataset>/<reviewer>/<run-name>/` | Per-sample review results under `instances/` plus `summary_<reviewer>.json` at the root; run directories from older versions keep per-sample files flat and remain readable. Symlinked result files are rejected (counted as missing) so a manually reconstructed run directory cannot silently follow links |
-| `metrics/<dataset>/<reviewer>/<run-name>/` | Metric summary, per-sample matches, and per-sample evaluation shards under `eval_instances/` (judge result cache keyed by round, judge configuration, result-file and reference-comment content; delete `eval_instances/` to force fresh judge sampling) |
+| `results/<dataset>/<reviewer>/<run-name>/` | Raw review results: `instances/` plus `summary_<reviewer>.json` |
+| `metrics/<dataset>/<reviewer>/<run-name>/` | Evaluation outputs: `metrics_<reviewer>_*.json` and per-sample shards under `eval_instances/` |
+| `metrics/<dataset>/<reviewer>/<run-name>/judge_calls.jsonl` | Optional per-call judge log |
 
-Check the sample count and statuses in the review summary before interpreting metrics; exit code 0 does not establish that all samples succeeded. Missing or unreadable files, malformed JSON, and non-object results count toward `missing_instances` and are excluded from denominators; empty comments in a parsed object are still evaluated. Saved failures or unstructured responses may also be treated as zero comments; inspect their status and result fields. Judge errors can produce empty matches, so check the logged mode and errors. Model usage and duration summaries cover the review stage only.
+Check the sample count and statuses in the review summary before interpreting metrics.
 
 Use `python -m pipeline run --help` and `python -m converters.aacr_bench --help` for command-line usage.
 
@@ -287,7 +292,7 @@ It counts samples whose result could not be loaded: a missing or unreadable file
 
 ### Why are semantic scores all zero?
 
-Check the logged judge mode and the `JUDGE_API_KEY`, `JUDGE_MODEL`, and service endpoint settings. For a real judge, also check model-call errors and whether structured review comments were saved. A written metrics file does not establish that every judge call succeeded; local simulation scores are not for comparing model quality.
+Check the logged judge mode and the `JUDGE_API_KEY`, `JUDGE_MODEL`, and service endpoint settings. For a real judge, check the `judge_calls.jsonl` outcomes and the summary's `judge_failed_calls`/`judge_failure_types` counters, and whether structured review comments were saved. Failed judge calls after retries are treated as empty matches and counted in the summary; local simulation scores (`JUDGE_USE_MOCK=true` or missing `JUDGE_API_KEY`) are not for comparing model quality.
 
 ### Where are repositories cloned? Will they be cloned again?
 

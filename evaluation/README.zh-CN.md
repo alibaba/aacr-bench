@@ -120,10 +120,14 @@ evaluation/
 | `CODEX_HOME_BASE`、`CODEX_HOME_BACKUP` | Codex 临时配置目录的上级目录、运行后保存配置的位置 |
 | `JUDGE_USE_MOCK` | `true` 时使用本地相似度判定 |
 | `JUDGE_CONCURRENCY` | 文件级裁判请求并发数，默认 3 |
+| `JUDGE_MAX_RETRIES` | 每个逻辑 judge 调用（单次 prompt/单次匹配）的重试次数；默认 2（首次 + 最多 2 次重试）；`0` 关闭重试；范围 0-10 |
+| `JUDGE_REQUEST_TIMEOUT_SECONDS` | 可选的单请求超时秒数；未设置时使用 SDK 默认值 |
 | `HF_ENDPOINT` | Hugging Face 服务或镜像地址 |
 | `NETWORK_TIMEOUT_SECONDS` | 连接检查和部分下载请求的超时秒数，默认 60；不控制裁判请求或整次运行的总时长 |
 
 未设置 `CODEX_MODEL` 时使用 Codex 默认模型；未设置 `CODEX_HOME_BACKUP` 时，生成的配置目录会在运行后清理。缺少 `JUDGE_API_KEY` 或启用 `JUDGE_USE_MOCK` 会进入本地模拟模式，仅适用于流程校验；评测日志会显示实际裁判模式。
+
+judge 调用对瞬时错误和 file-level 的空/非法响应最多重试 `JUDGE_MAX_RETRIES` 次，之后按空匹配继续并在汇总中报告失败。失败分片会缓存逐记录 `judge_status`，下次运行只重试失败调用。SDK 的隐藏重试已关闭，judge 请求始终关闭模型思考。
 
 ### 运行参数
 
@@ -267,10 +271,11 @@ python -m pipeline run --stage eval --reviewer ocr \
 
 | 位置 | 内容 |
 | --- | --- |
-| `results/<dataset>/<reviewer>/<run-name>/` | 每样本评审结果在 `instances/` 子目录，`summary_<reviewer>.json` 在根目录；旧版本创建的 run 目录每样本文件平铺，仍可读取。符号链接形式的结果文件会被拒绝（计为 missing），手工重组的 run 目录不会静默跟随链接 |
-| `metrics/<dataset>/<reviewer>/<run-name>/` | 指标汇总、每条样本的匹配结果，以及 `eval_instances/` 下的逐样本评测分片（按轮次、裁判配置、结果文件与参考注释内容为键的裁判结果缓存；删除 `eval_instances/` 可强制重新采样） |
+| `results/<dataset>/<reviewer>/<run-name>/` | 原始评审结果：`instances/` 与 `summary_<reviewer>.json` |
+| `metrics/<dataset>/<reviewer>/<run-name>/` | 评测结果：`metrics_<reviewer>_*.json` 与 `eval_instances/` 下的逐样本分片 |
+| `metrics/<dataset>/<reviewer>/<run-name>/judge_calls.jsonl` | 可选的逐次 judge 调用日志 |
 
-先核对评审摘要中的样本数和状态，再解读指标；退出码 0 不代表所有样本成功。结果缺失、不可读取、JSON 无法解析或顶层不是对象时计入 `missing_instances` 并排除指标分母；可解析对象中的空意见仍参与评测，已保存的失败或非结构化输出也可能被视为零意见；应根据摘要状态和结果字段识别。裁判错误可能产生空匹配，应核对日志中的裁判模式和错误；模型用量和耗时汇总只统计评审阶段。
+解读指标前，先查看 `summary_<reviewer>.json` 中的样本数与状态。
 
 命令用法可通过 `python -m pipeline run --help` 和 `python -m converters.aacr_bench --help` 查看。
 
@@ -286,7 +291,7 @@ python -m pipeline run --stage eval --reviewer ocr \
 
 ### 为什么语义分数全为 0？
 
-先查看日志中的裁判模式，确认 `JUDGE_API_KEY`、`JUDGE_MODEL` 和服务地址配置。使用真实裁判时，也应检查模型调用错误及结构化评审意见是否成功保存。指标文件生成不表示所有裁判调用成功；本地模拟分数也不用于模型质量比较。
+先查看日志中的裁判模式，确认 `JUDGE_API_KEY`、`JUDGE_MODEL` 和服务地址配置。使用真实裁判时，应检查 `judge_calls.jsonl` 的 outcome 与汇总中的 `judge_failed_calls`/`judge_failure_types`，并确认结构化评审意见是否成功保存。judge 重试耗尽的调用会按空匹配处理并在汇总中计数；本地模拟分数（`JUDGE_USE_MOCK=true` 或缺少 `JUDGE_API_KEY`）不用于模型质量比较。
 
 ### 仓库克隆在哪里？会重复克隆吗？
 
