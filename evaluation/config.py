@@ -261,6 +261,9 @@ JUDGE_MODEL_VAR = "JUDGE_MODEL"
 JUDGE_USE_MOCK_VAR = "JUDGE_USE_MOCK"
 # 文件级语义匹配通道调用裁判模型的并发上限（judge 模块 import 时读取，默认 3）
 JUDGE_CONCURRENCY_VAR = "JUDGE_CONCURRENCY"
+# Retry controls for judge requests (read per call); 0 disables retries.
+JUDGE_MAX_RETRIES_VAR = "JUDGE_MAX_RETRIES"
+JUDGE_REQUEST_TIMEOUT_SECONDS_VAR = "JUDGE_REQUEST_TIMEOUT_SECONDS"
 
 
 def safe_id(instance_id: str) -> str:
